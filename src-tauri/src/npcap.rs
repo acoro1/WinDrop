@@ -62,6 +62,8 @@ mod windows {
         name: String,
         description: String,
         rfmon_capability: String,
+        packet_injection_api_present: bool,
+        awdl_tx_implementation: &'static str,
     }
 
     fn dll() -> Result<Library, String> {
@@ -104,6 +106,10 @@ mod windows {
             let create: Symbol<Create> = sym(&library, b"pcap_create\0")?;
             let can: Symbol<CanRfmon> = sym(&library, b"pcap_can_set_rfmon\0")?;
             let close: Symbol<Close> = sym(&library, b"pcap_close\0")?;
+            type SendPacket = unsafe extern "C" fn(*mut c_void, *const c_uchar, c_int) -> c_int;
+            // Symbol presence is only a library feature, never a radio capability.
+            let packet_injection_api_present =
+                library.get::<SendPacket>(b"pcap_sendpacket\0").is_ok();
             let mut list: *mut PcapIf = ptr::null_mut();
             let mut err = [0 as c_char; 256];
             if find(&mut list, err.as_mut_ptr()) != 0 {
@@ -131,6 +137,8 @@ mod windows {
                     name,
                     description: strptr(p.description),
                     rfmon_capability: rfmon,
+                    packet_injection_api_present,
+                    awdl_tx_implementation: "not_implemented_or_verified",
                 });
                 current = p.next;
             }
@@ -139,6 +147,14 @@ mod windows {
         }
     }
     pub fn capture_passive(name: String, cancel: &AtomicBool) -> Result<CaptureReport, String> {
+        capture_live(name, Duration::from_secs(5), cancel, &mut |_| {})
+    }
+    pub fn capture_live(
+        name: String,
+        duration: Duration,
+        cancel: &AtomicBool,
+        update: &mut dyn FnMut(&CaptureReport),
+    ) -> Result<CaptureReport, String> {
         if !name.starts_with(r"\Device\NPF_") {
             return Err("Selecciona una interfaz enumerada por Npcap".into());
         }
@@ -184,7 +200,10 @@ mod windows {
             }
             let rc = activate(handle);
             if rc < 0 {
-                return Err(format!("Npcap no pudo activar la captura (código {rc}). Prueba ejecutando WinDrop con los permisos que requiera Npcap."));
+                return Err(format!(
+                    "Npcap no pudo activar la captura (código {rc}): {}",
+                    strptr(geterr(handle))
+                ));
             }
             if nonblock(handle, 1, err.as_mut_ptr()) != 0 {
                 return Err(format!(
@@ -243,12 +262,12 @@ mod windows {
                 geterr: *geterr,
                 link: dl,
             };
-            radio::capture(&mut session, name, Duration::from_secs(5), cancel)
+            radio::capture_with_updates(&mut session, name, duration, cancel, update)
         }
     }
 }
 #[cfg(windows)]
-pub use windows::{capture_passive, interfaces};
+pub use windows::{capture_live, capture_passive, interfaces};
 #[cfg(not(windows))]
 pub fn interfaces() -> Result<Vec<serde_json::Value>, String> {
     Err("Npcap requiere Windows".into())
@@ -257,6 +276,15 @@ pub fn interfaces() -> Result<Vec<serde_json::Value>, String> {
 pub fn capture_passive(
     _name: String,
     _: &std::sync::atomic::AtomicBool,
+) -> Result<crate::radio::CaptureReport, String> {
+    Err("Npcap requiere Windows".into())
+}
+#[cfg(not(windows))]
+pub fn capture_live(
+    _: String,
+    _: std::time::Duration,
+    _: &std::sync::atomic::AtomicBool,
+    _: &mut dyn FnMut(&crate::radio::CaptureReport),
 ) -> Result<crate::radio::CaptureReport, String> {
     Err("Npcap requiere Windows".into())
 }

@@ -14,6 +14,10 @@ Estas tareas pertenecen a una sola aplicación, no a prototipos independientes.
 - [x] Probar envío/recepción con sockets TLS IPv6 locales y consentimiento explícito.
 - [x] Probar rechazo, cancelación y colisiones de nombre sin sobrescritura.
 - [x] Selección por arrastre con validación de archivos y metadatos nativos.
+- [x] Ejecutar y comprobar WinDrop mediante `npm run dev`, sin generar instaladores.
+- [x] Integrar ejecutor portátil `Air`/`Netif` y probar descubrimiento e IPv6 entre nodos en memoria.
+- [x] Sesiones pasivas con inicio/parada, estados separados y exportación JSON nativa comprobada.
+- [x] Procedimiento de prueba con iPhone integrado, sin inferir incompatibilidad por ausencia de actividad.
 - [ ] Integrar backend AWDL real con transferencia de tramas 802.11 bidireccional usando controladores Windows.
 - [ ] Determinar capacidad por controlador (captura, inyección, canales, ACK, BLE) con pruebas en hardware.
 - [ ] Conectar el nodo AWDL, sus acciones y temporizadores a una radio TX/RX real.

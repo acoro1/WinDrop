@@ -21,6 +21,12 @@ El equipo Intel Wireless-AC 9462 / 23.160.0.4 probado expone `managed`,
 Npcap declara monitor no disponible y entrega Ethernet, no tramas 802.11.
 Véase [estado y evidencia](docs/STATUS.md), incluida la matriz de pendientes.
 
+La continuación de 0.5.0 añade el ejecutor portátil de Owly, sesiones de
+descubrimiento pasivo de hasta 120 segundos, estados de RX/TX/sincronización/enlace
+separados y exportación JSON. **Prueba con iPhone** incluye el procedimiento en
+la propia interfaz; también está en [docs/IPHONE-TEST.md](docs/IPHONE-TEST.md).
+Sin iPhone preparado, cero tramas no permite concluir incompatibilidad.
+
 ## Ejecutar en Windows
 
 Requisitos: Node.js 22, Rust estable, Visual Studio C++ Build Tools con Windows SDK y WebView2. Owly requiere Rust 1.88 o posterior; esta sesión utiliza Rust 1.99.1. Npcap es opcional, debe instalarse por separado para capturar y no se redistribuye con WinDrop.
@@ -30,16 +36,20 @@ npm ci
 npm run dev
 ```
 
-Para validar y crear instaladores Windows x64:
+Para validar sin generar instaladores, desde el terminal de VS Code:
 
 ```powershell
 npm run web:build
 cargo check --locked --manifest-path src-tauri/Cargo.toml
 cargo test --locked --manifest-path src-tauri/Cargo.toml
-npm run build -- --ci
+npm run dev
 ```
 
-Los artefactos se generan en `src-tauri/target/release/bundle/nsis/` y
+Mantén una sola sesión de desarrollo en el puerto 1420. No se instala WinDrop
+para ejecutar `npm run dev`. La CI también valida el ejecutable debug sin empaquetar.
+
+Solo para una distribución solicitada explícitamente: `npm run build -- --ci`.
+Sus artefactos se generan en `src-tauri/target/release/bundle/nsis/` y
 `src-tauri/target/release/bundle/msi/`. Son compilaciones de investigación sin
 firma, no una prueba de compatibilidad AirDrop. No instalan controladores.
 
@@ -58,6 +68,8 @@ contener SSID, MAC y GUID: revisarlos antes de compartirlos.
 
 - `src/`: interfaz y flujo de selección de archivos.
 - `src-tauri/src/awdl.rs`: integración del núcleo portátil, validación Radiotap/FCS, peers y mDNS pasivo.
+- `src-tauri/src/awdl_runtime.rs`: ejecutor de Owly y contrato de radio/puerto IPv6.
+- `src-tauri/src/discovery.rs`: sesiones, evidencias y registro técnico acotado.
 - `src-tauri/src/radio.rs`, `npcap.rs`, `wlan.rs`: abstracción de captura y backend Windows.
 - `src-tauri/src/airdrop.rs`: transporte, validación de archivos y pruebas TLS sobre IPv6 local.
 - `docs/ARCHITECTURE.md`: arquitectura y límites de integración.

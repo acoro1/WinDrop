@@ -20,10 +20,10 @@ La configuración MSI tampoco declaraba el icono `.ico` existente.
 
 | Componente | Estado y evidencia | Pendiente |
 | --- | --- | --- |
-| Escritorio Tauri / TypeScript | Compila; selección y arrastre, metadatos, diagnósticos, captura y cancelación | Prueba visual interactiva completa y accesibilidad |
+| Escritorio Tauri / TypeScript | `npm run dev` comprobado en WebView real; inicio/parada, diagnóstico, exclusión de sesiones, bloqueo de envío y exportación nativa verificados | Pruebas de accesibilidad y transferencia física |
 | Native Wi-Fi | Llamadas directas `WlanOpenHandle`, `WlanEnumInterfaces`, `WlanQueryInterface`, liberación RAII | No ofrece una API universal de inyección AWDL |
-| Npcap | Enumeración y captura real en este equipo; lectura no bloqueante, errores y cancelación | No se cambia a monitor ni se transmite |
-| AWDL portátil | Owly fijado por SHA: construcción y lectura de tramas, sincronización, elección, secuencias, peers e IPv6 | Conectar sus acciones TX, temporizadores y entrega IP a una radio utilizable |
+| Npcap | Sesiones pasivas de 1–120 s, actualizaciones cada 250 ms, errores concretos y cancelación; apertura y lectura reales comprobadas | No se cambia a monitor ni se transmite |
+| AWDL portátil | Núcleo y ejecutor `driver` de Owly conectados mediante `AwdlRuntime`; prueba de descubrimiento entre dos nodos y entrega IPv6 en memoria | Proveedor Windows con RX/TX crudo, rate/ACK, canal controlado y puerto IPv6 |
 | Análisis de captura | DLT 105/127, Radiotap, FCS cuando está declarado, validación de longitudes, PSF/MIF/TLV, IPv6 y A-MSDU | Validación con capturas AWDL reales de este equipo; no reensambla fragmentos |
 | Descubrimiento pasivo | Peers de tramas válidas y DNS-SD `_airdrop._tcp` dentro de IPv6/UDP AWDL; verifica checksum UDP y limita caché | RX real AWDL; anuncios BLE y descubrimiento activo; consulta TLS `/Discover` con Apple |
 | Motor AirDrop | TLS 1.2/1.3, `/Discover`, `/Ask`, `/Upload`, gzip/CPIO y DVZip mediante Owly; eventos de progreso y confirmación | Interoperabilidad Apple, integración de sesiones en la UI y DVZip con Apple |
@@ -31,13 +31,37 @@ La configuración MSI tampoco declaraba el icono `.ico` existente.
 | Cancelación | Captura y transporte; pruebas de cancelación previa y mientras espera al receptor | Probar cancelación durante subida y casos de entrega ya confirmada |
 | Seguridad | Everyone: cifrado y consentimiento, sin afirmar identidad Apple | Contacts Only, autenticación Apple y cualquier mecanismo nuevo de emparejamiento |
 | Historial y configuración | No se fabrican transferencias ni se guardan identidades observadas en disco | Historial persistente, ajustes de recepción y flujo de solicitudes cuando exista radio |
-| Instalación | NSIS y MSI x64 generados correctamente; avisos de licencia incluidos | Instalación/desinstalación interactiva, firma y pruebas Windows 10 |
+| Instalación | Instaladores históricos de `8523fea`; no se generan nuevos en esta continuación | No representan el código actual; distribución fuera del alcance de esta ejecución |
 
 Los nombres, clases de dispositivo y anuncios mDNS son datos no autenticados.
 Una dirección link-local calculada desde una MAC **no** implica que Windows
 tenga una interfaz, ruta, ámbito ni vecino configurados para alcanzarla.
 El botón de envío permanece deshabilitado. No se abre ningún listener de red al
-arrancar. Las pruebas usan exclusivamente `::1` y directorios temporales.
+arrancar. Las pruebas de transferencia TLS usan `::1` y directorios temporales;
+las pruebas del ejecutor AWDL usan colas en memoria, nunca dispositivos en la UI.
+
+## Continuación sobre 0.5.0, sin incrementar versión
+
+- `discovery.rs` mantiene sesiones, contexto de iPhone declarado por el usuario,
+  contadores en vivo, parámetros anunciados de sincronización y un registro
+  acotado a 512 entradas. Conserva las evidencias parciales si falla la radio.
+- La UI distingue falta de formato 802.11, ausencia de observaciones, actividad
+  AWDL sin enlace, TX no implementado, enlace no establecido y transferencia no
+  iniciada. No ofrece estados positivos de enlace o transferencia sin transporte.
+- Cada sesión consulta Native Wi-Fi y Npcap. La presencia del símbolo
+  `pcap_sendpacket` se informa como API de biblioteca, nunca como prueba de TX.
+  [Limitaciones documentadas de inyección](https://npcap.com/guide/wpcap/pcap_inject.html).
+- `awdl_runtime.rs` conecta el ejecutor de Owly con los contratos `Air`/`Netif`.
+  Rechaza la apertura activa antes de llamar al backend si faltan TX crudo,
+  RX, control del canal o puerto IPv6. Npcap pasivo no cumple ese contrato.
+- Exportación JSON mediante diálogo Guardar de Windows, sin aceptar una ruta de
+  escritura arbitraria por IPC. Se comprobó la creación y lectura de un archivo
+  exportado: esquema 1, modo `passive_awdl_diagnostic`, sesión detenida, DLT 1,
+  12 entradas y `transportReady=false`. Artefactos locales ignorados por Git.
+- Se corrigieron un 404 de favicon y desbordamiento horizontal encontrados al
+  probar el WebView real. La prueba de humo final pasa sin errores de consola.
+
+La guía de prueba está integrada en la pantalla y en [IPHONE-TEST.md](IPHONE-TEST.md).
 
 ## Hardware observado
 
@@ -50,6 +74,7 @@ Se omiten SSID, MAC y GUID personales del informe guardado aquí.
 | Native Wi-Fi, modo actual | `4`, Extensible Station |
 | Native Wi-Fi, canal durante la prueba | `64` |
 | `pcap_can_set_rfmon` | No disponible |
+| Opción instalada `Dot11Support` | `1`; confirmada en registro y diagnóstico de la app, sin modificarla |
 | Captura pasiva real | 108 paquetes, 92044 bytes, 5009 ms |
 | Enlace devuelto | DLT 1, Ethernet |
 | AWDL observado | 0 tramas de acción, 0 paquetes IPv6 AWDL, 0 peers |
@@ -57,6 +82,9 @@ Se omiten SSID, MAC y GUID personales del informe guardado aquí.
 
 El contador de paquetes varía con el tráfico. Esta captura no demuestra que no
 haya dispositivos Apple cerca: el backend no está entregando tramas 802.11.
+El usuario aclara que no había ningún Apple con AirDrop activo durante la prueba
+original. No se utiliza esa ausencia para declarar compatible o incompatible la
+Intel. Tampoco se ha realizado una prueba física con iPhone en esta continuación.
 `netsh` muestra «Monitor inalámbrico admitido» en este equipo; esa línea describe
 proyección inalámbrica/Miracast y no demuestra modo monitor de captura 802.11.
 [Validación oficial de proyección inalámbrica](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/wireless-projection-validation-misc).
@@ -104,7 +132,7 @@ cargo check --locked --manifest-path src-tauri/Cargo.toml
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-npm run build -- --ci
+npm run dev
 ```
 
 Las pruebas cubren entradas truncadas y malformadas, FCS, bitmaps Radiotap
@@ -125,20 +153,22 @@ Resultados locales sobre Windows 11 y Rust 1.99.1:
 | --- | --- |
 | Lectura y escritura del workspace | Correctas; archivo temporal leído y eliminado |
 | `cargo check --locked` | Correcto, primero sobre el estado original y después sobre 0.5.0 |
-| `cargo test --locked` | 16 pruebas correctas; ningún fallo ni prueba ignorada |
+| `cargo test --locked` | 24 pruebas correctas; ningún fallo ni prueba ignorada |
 | `cargo fmt -- --check` | Correcto |
 | `cargo clippy --locked --all-targets -- -D warnings` | Correcto |
 | `npm run web:build` | TypeScript y Vite correctos |
-| `npm run build -- --ci` | Release nativo y ambos instaladores correctos |
+| `npm run dev` | Ventana WinDrop abierta y operativa; prueba del WebView y diálogo de exportación correctos |
+| Instaladores en esta ejecución | No se invoca `tauri build`, NSIS ni MSI |
 | `windrop-diag` / `--npcap` / captura Intel | Ejecutados sobre el hardware descrito arriba |
-| Pruebas visuales / instalación interactiva / Apple | No ejecutadas |
+| Prueba visual y de sesión real | Correcta; 865 ms, DLT 1, cero tramas AWDL, iPhone no confirmado; no es una prueba física Apple |
+| Instalación interactiva / interoperabilidad Apple | No ejecutadas |
 
-Artefactos generados (no se versionan los binarios):
+Artefactos históricos de `8523fea` (no regenerados; no representan los cambios actuales):
 
 - `src-tauri/target/release/windrop.exe`
 - `src-tauri/target/release/bundle/nsis/WinDrop_0.5.0_x64-setup.exe`
 - `src-tauri/target/release/bundle/msi/WinDrop_0.5.0_x64_en-US.msi`
 
-El primer intento MSI falló por no declarar el `.ico` que ya existía. Se añadió
-la declaración y se comprobó la generación de ambos formatos. La CI Windows
-ahora ejecuta comprobaciones Rust, pruebas de protocolo, build web y empaquetado.
+La CI ahora comprueba Rust, pruebas de protocolo, TypeScript y compilación debug,
+sin generar instaladores. `scripts/dev-smoke.mjs` permite repetir la comprobación
+del WebView con un puerto CDP temporal en localhost; `npm run dev` no lo habilita.

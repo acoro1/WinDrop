@@ -4,6 +4,11 @@ $helper = Join-Path $env:WINDIR 'System32\Npcap\WlanHelper.exe'
 $npcapDll = Join-Path $env:WINDIR 'System32\Npcap\wpcap.dll'
 $npcapPresent = (Test-Path $npcapDll) -or (Test-Path 'HKLM:\SOFTWARE\Npcap')
 $npcapService = Get-Service -Name 'npcap' -ErrorAction SilentlyContinue
+$npcapOptions = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\npcap\Parameters' -ErrorAction SilentlyContinue
+function Read-NpcapOption([string]$name) {
+  if ($null -eq $npcapOptions -or $null -eq $npcapOptions.PSObject.Properties[$name]) { return $null }
+  return [bool]($npcapOptions.$name -eq 1)
+}
 $adapters = @(Get-NetAdapter -Physical | Where-Object {
   $_.NdisPhysicalMedium -eq 9 -or $_.InterfaceDescription -match '(?i)wireless|wi-fi|wifi|wlan|802\.11|intel.*wi|mediatek.*wi|qualcomm.*wi'
 } | ForEach-Object {
@@ -38,6 +43,11 @@ $report = [ordered]@{
   platform = [Environment]::OSVersion.VersionString
   adapters = $adapters
   npcapInstalled = [bool]$npcapPresent
+  npcapOptions = [ordered]@{
+    dot11Support = Read-NpcapOption 'Dot11Support'
+    adminOnly = Read-NpcapOption 'AdminOnly'
+    winPcapCompatible = Read-NpcapOption 'WinPcapCompatible'
+  }
   npcapServiceStatus = if ($npcapService) { [string]$npcapService.Status } else { 'Not found' }
   wlanInterfacesSucceeded = ($netshInterfacesExit -eq 0)
   wlanInterfacesOutput = [string]$netshInterfacesText

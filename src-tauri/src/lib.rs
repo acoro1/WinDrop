@@ -1,5 +1,7 @@
 pub mod airdrop;
 pub mod awdl;
+pub mod awdl_runtime;
+pub mod discovery;
 pub mod npcap;
 pub mod radio;
 pub mod wlan;
@@ -14,6 +16,7 @@ use std::{os::windows::process::CommandExt, process::Command};
 
 #[derive(Default)]
 struct AppState {
+    discovery: discovery::Discovery,
     capture: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     peers: Mutex<Option<(Instant, Observations)>>,
 }
@@ -64,7 +67,7 @@ fn app_status() -> RadioStatus {
     RadioStatus {
         backend: "Npcap pasivo + núcleo AWDL Owly 0.4.2".into(),
         ready: false,
-        explanation: "Motor AWDL y AirDrop integrado. La radio Windows aún no tiene transmisión AWDL ni enlace IPv6 verificados: no se pueden realizar transferencias con Apple. La captura identifica únicamente peers AWDL observados.".into(),
+        explanation: "Núcleos AWDL/AirDrop integrados. El backend actual no implementa TX AWDL ni una interfaz IPv6 AWDL: no hay transporte operativo. La comprobación pasiva permite registrar actividad real sin concluir compatibilidad por ausencia de dispositivos.".into(),
     }
 }
 
@@ -159,10 +162,12 @@ pub fn diagnostic_report() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-async fn radio_diagnostics() -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(diagnostic_report)
+async fn radio_diagnostics(state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let report = tauri::async_runtime::spawn_blocking(diagnostic_report)
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    state.discovery.record_diagnostic(report.clone())?;
+    Ok(report)
 }
 
 #[tauri::command]
@@ -184,11 +189,93 @@ fn discover_peers(state: tauri::State<'_, AppState>) -> Result<Observations, Str
 }
 
 #[tauri::command]
-fn send_files(paths: Vec<String>, peer_id: String) -> Result<(), String> {
+fn send_files(
+    paths: Vec<String>,
+    peer_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
     if paths.is_empty() || peer_id.is_empty() {
         return Err("Selecciona archivos y un destinatario AirDrop verificado".into());
     }
-    Err("El motor de transferencia está integrado, pero falta una radio AWDL TX/RX y una ruta IPv6 verificadas. Un peer observado no es un destinatario AirDrop confirmado.".into())
+    state.discovery.require_transport()
+}
+
+#[tauri::command]
+fn discovery_status(state: tauri::State<'_, AppState>) -> Result<discovery::Snapshot, String> {
+    state.discovery.snapshot()
+}
+
+#[tauri::command]
+fn start_discovery(
+    interface: String,
+    seconds: u16,
+    apple_prepared: bool,
+    state: tauri::State<'_, AppState>,
+) -> Result<discovery::Snapshot, String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut active = state
+            .capture
+            .lock()
+            .map_err(|_| "Estado de captura no disponible")?;
+        if active.is_some() {
+            return Err("Ya hay una captura o descubrimiento en curso".into());
+        }
+        *active = Some(cancel.clone());
+    }
+    let lease = CaptureLease {
+        active: state.capture.clone(),
+        cancel: cancel.clone(),
+    };
+    let name = interface.clone();
+    let discovery = state.discovery.clone();
+    state.discovery.start(
+        interface,
+        seconds,
+        apple_prepared,
+        cancel,
+        move |duration, flag, update| {
+            let _lease = lease;
+            let evidence = serde_json::json!({
+                "nativeWlan": wlan::interfaces().map_err(|e|e.to_string()),
+                "npcap": npcap::interfaces().map_err(|e|e.to_string()),
+                "txMeaning":"API de envío PCAP presente no demuestra TX 802.11 ni AWDL"
+            });
+            discovery.record_preflight(evidence)?;
+            npcap::capture_live(name, duration, flag, update)
+        },
+    )
+}
+
+#[tauri::command]
+fn stop_discovery(state: tauri::State<'_, AppState>) -> Result<discovery::Snapshot, String> {
+    state.discovery.stop()
+}
+
+#[tauri::command]
+async fn export_discovery_log(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let json = state.discovery.export_json()?;
+    // No arbitrary output path is accepted over IPC: only a native Save dialog.
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(file) = app
+            .dialog()
+            .file()
+            .add_filter("Registro técnico JSON", &["json"])
+            .set_file_name("windrop-awdl-session.json")
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let path = file.into_path().map_err(|e| e.to_string())?;
+        std::fs::write(&path, json).map_err(|e| format!("No se pudo guardar el registro: {e}"))?;
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -277,8 +364,24 @@ pub fn run() {
             prepare_files,
             npcap_interfaces,
             npcap_capture,
-            cancel_capture
+            cancel_capture,
+            discovery_status,
+            start_discovery,
+            stop_discovery,
+            export_discovery_log
         ])
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                use tauri::Manager;
+                let state = window.state::<AppState>();
+                let _ = state.discovery.stop();
+                if let Ok(active) = state.capture.lock() {
+                    if let Some(flag) = active.as_ref() {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                };
+            }
+        })
         .run(tauri::generate_context!())
         .expect("No se pudo iniciar WinDrop");
 }

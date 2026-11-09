@@ -2284,6 +2284,10 @@ dependencies = [
 name = "owly-awdl"
 version = "0.4.2"
 source = "git+https://github.com/t4t5/owly?rev=6f2e8ea99aed0687558d78a1dd49154ab3a5fa76#6f2e8ea99aed0687558d78a1dd49154ab3a5fa76"
+dependencies = [
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "p256"

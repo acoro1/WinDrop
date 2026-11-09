@@ -2,15 +2,14 @@ import './style.css';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { mountLinkTest } from './link-test';
+import type { Observations, PcapInterface, CaptureReport as PcapCapture } from './protocol-types';
 
 type Adapter = { name: string; description: string; status: string; driverVersion: string; npcapModes?: string[]; npcapMonitorAdvertised?: boolean; npcapProbeError?: string | null };
 type NativeInterface = { guid: string; description: string; state: number; currentOperationMode: number | null; currentChannel: number | null; queryErrors: string[] };
-type RadioReport = { platform: string; adapters: Adapter[]; npcapInstalled: boolean; npcapServiceStatus: string; netshSucceeded: boolean; netshDriversOutput: string; wlanInterfacesSucceeded: boolean; wlanInterfacesOutput: string; awdlTxVerified: boolean; awdlRxVerified: boolean; findings: string[]; nativeWlanInterfaces?: NativeInterface[]; nativeWlanError?: string };
+type RadioReport = { platform: string; adapters: Adapter[]; npcapInstalled: boolean; npcapOptions?: { dot11Support: boolean | null; adminOnly: boolean | null; winPcapCompatible: boolean | null }; npcapServiceStatus: string; netshSucceeded: boolean; netshDriversOutput: string; wlanInterfacesSucceeded: boolean; wlanInterfacesOutput: string; awdlTxVerified: boolean; awdlRxVerified: boolean; findings: string[]; nativeWlanInterfaces?: NativeInterface[]; nativeWlanError?: string };
 type RadioStatus = { backend: string; ready: boolean; explanation: string };
 type SelectedFile = { path: string; name: string; size: number; fileType: string };
-type ObservedPeer = { mac: string; name: string | null; linkLocalAddress: string; version: number | null; deviceClass: number | null; channels: number[] | null; rssi: number | null; actionFrames: number; airDropServiceVerified: boolean };
-type ObservedService = { instance: string; host: string; address: string; port: number; flags: number; identityVerified: boolean };
-type Observations = { peers: ObservedPeer[]; services: ObservedService[] };
 let paths: string[] = [];
 let selectionVersion = 0;
 const root = document.querySelector<HTMLDivElement>('#app')!;
@@ -26,10 +25,15 @@ root.innerHTML = `
  <section class="panel diagnostics"><h2>Recepción y transferencias</h2><p class="sub">La aplicación todavía no escucha solicitudes AirDrop ni anuncia este equipo. El motor TLS y de archivos necesita un enlace AWDL IPv6 operativo para conectar con dispositivos Apple.</p><div class="empty compact">No hay transferencias realizadas.</div></section>
  <footer>WinDrop es un proyecto independiente y no está afiliado a Apple Inc. AirDrop es una marca de Apple.</footer></main></div>`;
 const el = (id: string) => document.getElementById(id)!;
+const testContainer = document.createElement('section'); testContainer.id = 'link-test'; testContainer.className = 'panel diagnostics';
+el('diagnostics').before(testContainer);
+const linkTest = mountLinkTest(testContainer, capture => renderPeers(capture));
+const testNavigation = document.createElement('a'); testNavigation.className = 'navitem'; testNavigation.href = '#link-test'; testNavigation.textContent = '⌁   Prueba con iPhone';
+document.querySelector('.sidebar-foot')!.before(testNavigation);
 function message(msg: string) { el('notice').textContent = msg; }
 async function loadStatus() {
   try { const status = await invoke<RadioStatus>('app_status');
-    el('state').textContent = status.ready ? 'Radio disponible' : 'AWDL no disponible';
+    el('state').textContent = status.ready ? 'Transporte disponible' : 'Transporte AWDL pendiente';
     el('state').className = 'state ' + (status.ready ? 'ready' : 'notready');
     message(status.explanation);
   } catch (e) { message(`Error al consultar estado: ${String(e)}`); }
@@ -69,6 +73,7 @@ getCurrentWebviewWindow().onDragDropEvent(event => {
 }).then(unlisten => window.addEventListener('beforeunload', unlisten, { once: true }))
   .catch(error => message(`Arrastrar archivos no está disponible: ${String(error)}`));
 el('scan').addEventListener('click', async () => {
+  const button = el('scan') as HTMLButtonElement; button.disabled = true;
   el('adapters').textContent = 'Analizando adaptadores, controladores y Npcap…';
   el('report').replaceChildren();
   try {
@@ -87,7 +92,7 @@ el('scan').addEventListener('click', async () => {
     }
     const report = el('report');
     const summary = document.createElement('p'); summary.className = 'diagnostic-summary';
-    summary.textContent = `Npcap: ${info.npcapInstalled ? 'detectado' : 'no detectado'} · Servicio: ${info.npcapServiceStatus} · AWDL TX/RX: no verificado`;
+    summary.textContent = `Npcap: ${info.npcapInstalled ? 'detectado' : 'no detectado'} · Servicio: ${info.npcapServiceStatus} · Opción raw 802.11 instalada: ${info.npcapOptions?.dot11Support == null ? 'sin determinar' : info.npcapOptions.dot11Support ? 'sí (no prueba RX/TX)' : 'no'} · AWDL TX/RX: no verificado`;
     report.append(summary);
     const native = document.createElement('details');
     const nativeHeading = document.createElement('summary'); nativeHeading.textContent = 'Native Wi-Fi API: consultas directas';
@@ -111,15 +116,12 @@ el('scan').addEventListener('click', async () => {
     });
     report.append(copy);
   } catch (e) { el('adapters').textContent = `Error durante el diagnóstico: ${String(e)}`; }
+  finally { button.disabled = false; }
 });
-type PcapInterface = { name: string; description: string; rfmonCapability: string };
-type PcapCapture = { interface: string; linkType: number; linkDescription: string; packets: number; bytes: number; awdlVerified: boolean; observations: string[]; awdlActionFrames: number; awdlIpv6Packets: number; malformedFrames: number; elapsedMs: number; cancelled: boolean; peers: ObservedPeer[] };
-async function loadPeers() {
-  try {
-    const observations = await invoke<Observations>('discover_peers');
+function renderPeers(observations: Observations) {
     const peers = observations.peers;
     const list = el('peers'); list.replaceChildren(); list.className = peers.length ? 'peer-list' : 'empty';
-    if (!peers.length) { list.textContent = 'Sin peers AWDL observados en los últimos 30 segundos. Esto no demuestra ausencia de dispositivos Apple.'; }
+    if (!peers.length) { list.textContent = 'Sin peers AWDL observados en esta captura. Esto no demuestra ausencia de dispositivos Apple ni incompatibilidad.'; }
     for (const peer of peers) {
       const row = document.createElement('div'); row.className = 'adapter';
       const name = document.createElement('strong'); name.textContent = peer.name || 'Peer sin nombre anunciado';
@@ -127,7 +129,8 @@ async function loadPeers() {
       metadata.textContent = `${peer.mac} · ${peer.rssi === null ? 'señal no informada' : peer.rssi + ' dBm'} · ${peer.actionFrames} tramas de acción`;
       const channel = document.createElement('small'); channel.textContent = `Canales anunciados: ${peer.channels?.join(', ') || 'no informados'}`;
       const warning = document.createElement('small'); warning.textContent = 'Identidad y servicio AirDrop sin verificar';
-      row.append(name, metadata, channel, warning); list.append(row);
+      const sync = document.createElement('small'); sync.textContent = peer.syncMaster ? `Master anunciado: ${peer.syncMaster} · AW ${peer.awCounter ?? '?'} · no implica sincronización local` : 'Sin parámetros de sincronización anunciados';
+      row.append(name, metadata, channel, sync, warning); list.append(row);
     }
     for (const service of observations.services) {
       const row = document.createElement('div'); row.className = 'adapter';
@@ -135,7 +138,11 @@ async function loadPeers() {
       const metadata = document.createElement('small'); metadata.textContent = `${service.host} · [${service.address}]:${service.port} · Identidad y conexión sin verificar`;
       row.append(name, metadata); list.append(row);
     }
-  } catch (error) { message(`No se pudieron consultar observaciones: ${String(error)}`); }
+}
+async function loadPeers() {
+  if (linkTest.hasSession()) { await linkTest.refresh(); return; }
+  try { renderPeers(await invoke<Observations>('discover_peers')); }
+  catch (error) { message(`No se pudieron consultar observaciones: ${String(error)}`); }
 }
 async function loadPcap() {
   const select = el('captureinterface') as HTMLSelectElement;
@@ -143,14 +150,17 @@ async function loadPcap() {
   el('captureresult').textContent = 'Consultando interfaces Npcap…';
   try {
     const interfaces = await invoke<PcapInterface[]>('npcap_interfaces');
+    linkTest.setInterfaces(interfaces);
     for (const item of interfaces) {
       const option = document.createElement('option'); option.value = item.name;
       option.textContent = `${item.description || item.name} · monitor: ${item.rfmonCapability}`;
       select.append(option);
     }
+    const preferred = interfaces.find(item => /wireless|wi-fi|802\.11/i.test(item.description) && !/virtual/i.test(item.description));
+    if (preferred) select.value = preferred.name;
     (el('capture') as HTMLButtonElement).disabled = interfaces.length === 0;
     el('captureresult').textContent = interfaces.length ? `${interfaces.length} interfaz(es) enumeradas. La captura no implica capacidad AWDL.` : 'Npcap no devolvió interfaces.';
-  } catch (e) { el('captureresult').textContent = `Error de Npcap: ${String(e)}`; }
+  } catch (e) { linkTest.setInterfaces([]); el('captureresult').textContent = `Error de Npcap: ${String(e)}`; }
 }
 el('recheck').addEventListener('click', loadPcap);
 el('capture').addEventListener('click', async () => {
@@ -162,7 +172,7 @@ el('capture').addEventListener('click', async () => {
   try {
     const capture = await invoke<PcapCapture>('npcap_capture', { interface: select.value });
     el('captureresult').textContent = `${capture.cancelled ? 'Captura cancelada' : 'Captura finalizada'} en ${capture.elapsedMs} ms: ${capture.packets} paquetes, ${capture.bytes} bytes · ${capture.linkDescription}. AWDL: ${capture.awdlActionFrames} tramas de acción y ${capture.awdlIpv6Packets} paquetes IPv6; ${capture.malformedFrames} tramas malformadas. Transmisión y AirDrop sin verificar.`;
-    await loadPeers();
+    renderPeers(capture);
   } catch (e) { el('captureresult').textContent = `Error de captura: ${String(e)}`; }
   finally { button.disabled = false; select.disabled = false; (el('recheck') as HTMLButtonElement).disabled = false; el('cancelcapture').hidden = true; }
 });
@@ -171,5 +181,5 @@ el('cancelcapture').addEventListener('click', async () => {
 });
 loadPcap();
 el('refresh').addEventListener('click', loadPeers);
-setInterval(() => { if (!document.hidden) void loadPeers(); }, 5000);
+setInterval(() => { if (!document.hidden && !linkTest.hasSession()) void loadPeers(); }, 5000);
 loadStatus();

@@ -3,7 +3,7 @@
 ```
 Interfaz (Tauri/TypeScript)
     ↓ IPC
-Comandos Rust / estado de captura / workers bloqueantes
+Comandos Rust / discovery.rs / estado de captura / workers bloqueantes
     ├── wlan.rs → Native Wi-Fi API (consultas directas)
     ├── radio_probe.ps1 → diagnóstico complementario de Windows
     └── npcap.rs → RadioCapture → radio.rs
@@ -20,15 +20,17 @@ airdrop.rs / AirDropEngine
           ↓
       Sockets IPv6 con ámbito (solo loopback probado)
 
-owly-awdl / Node
+awdl_runtime.rs / owly-awdl::driver / Node
     └── construcción, sincronización, elección y secuencias sin I/O
           ↓
-      Falta conectar acciones TX / temporizadores / IP a una radio AWDL
+      Air + Netif: contrato validado antes de abrir el backend
+          ↓
+      Falta proveedor Windows con TX, canal controlado y puerto IPv6 real
 ```
 
 ## Punto crítico
 
-El motor portátil está compilado e integrado. La captura consume tramas reales,
+El núcleo y el ejecutor portátil están compilados e integrados. La captura consume tramas reales,
 pero la Intel probada entrega Ethernet en modo estación: no hay TX AWDL ni
 interfaz IP AWDL operativa. La UI no llama al transporte de AirDrop y el comando
 `send_files` devuelve un bloqueo explícito. No se instalan interfaces virtuales.
@@ -39,17 +41,35 @@ Los detalles de hardware y las fuentes están en [STATUS.md](STATUS.md).
 
 ## Ciclo de captura
 
-Un solo trabajo de captura por aplicación. Una concesión RAII conserva el
+Un solo trabajo de captura o descubrimiento por aplicación. Una concesión RAII conserva el
 estado ocupado hasta publicar el resultado o devolver el error. Cancelación
 mediante indicador atómico; `pcap_setnonblock` evita esperar indefinidamente
-en `pcap_next_ex`. Límite de cinco segundos de lectura, 10 000 paquetes y
-65 535 bytes por paquete. Los pasos de apertura/activación dependen del driver.
+en `pcap_next_ex`. La captura breve mantiene cinco segundos / 10 000 paquetes;
+el descubrimiento permite 1–120 segundos, hasta 100 000 paquetes en sesiones
+largas. Límite de 65 535 bytes por paquete. La apertura/activación depende del driver.
 Los errores de lectura no se convierten en capturas vacías correctas.
 
 El observador limita los peers a 128 y usa la caché acotada del navegador mDNS
 de Owly. Solo conserva metadatos en memoria. No transmite las consultas mDNS
 que el núcleo propone. Las identidades observadas y los anuncios son no
-autenticados; tampoco prueban que `/Discover` responda.
+autenticados; tampoco prueban que `/Discover` responda. Durante el descubrimiento
+se publican resúmenes cada 250 ms; el registro conserva hasta 512 eventos y 16
+errores de análisis distintos. Los contadores y errores parciales se publican
+también si se interrumpe la lectura. El resultado detenido queda como evidencia
+de esa sesión, no como una lista permanentemente actualizada de dispositivos.
+
+## Ejecutor portátil y bloqueo de transporte
+
+`AwdlRuntime` arranca el ejecutor de Owly con las implementaciones de radio `Air`
+y puerto IP `Netif` suministradas por un backend. Verifica RX/TX 802.11,
+rate/ACK, coincidencia de canal fijo y disponibilidad del puerto IP antes de
+llamar a la fábrica. El backend Npcap pasivo declara que faltan TX y puerto IP;
+ni el formato Radiotap ni `pcap_sendpacket` levantan ese bloqueo.
+
+La prueba de dos nodos verifica paso de tramas, descubrimiento de peers y entrega
+IPv6 mediante colas de prueba. No usa radio ni configura rutas de Windows.
+La UI consume exclusivamente la sesión Npcap real; no consume esas colas.
+`send_files` consulta el bloqueo del transporte y no crea transferencias falsas.
 
 ## Seguridad
 
