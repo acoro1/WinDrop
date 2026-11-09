@@ -6,3 +6,4 @@
 .capture-row { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
 .capture-row select { flex: 1; min-width: 250px; max-width: 100%; background: #202e49; color: #f8fbff; border: 1px solid #415777; border-radius: 8px; padding: 10px; }
 #captureresult { color: #9dbde9; overflow-wrap: anywhere; }
+.navitem{display:block;text-decoration:none}.droparea.dragging{background:#264b70;border-color:#a3d3ff}.compact{min-height:50px}.peer-list{margin:18px 0}.peer-list small{overflow-wrap:anywhere}[hidden]{display:none!important}button:focus-visible,a:focus-visible,select:focus-visible{outline:2px solid #a3d3ff;outline-offset:3px}#clearfiles{margin-top:12px}html{scroll-behavior:smooth}

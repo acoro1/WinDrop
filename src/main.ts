@@ -1,42 +1,73 @@
 import './style.css';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 
 type Adapter = { name: string; description: string; status: string; driverVersion: string; npcapModes?: string[]; npcapMonitorAdvertised?: boolean; npcapProbeError?: string | null };
-type RadioReport = { platform: string; adapters: Adapter[]; npcapInstalled: boolean; npcapServiceStatus: string; netshSucceeded: boolean; netshDriversOutput: string; wlanInterfacesSucceeded: boolean; wlanInterfacesOutput: string; awdlTxVerified: boolean; awdlRxVerified: boolean; findings: string[] };
+type NativeInterface = { guid: string; description: string; state: number; currentOperationMode: number | null; currentChannel: number | null; queryErrors: string[] };
+type RadioReport = { platform: string; adapters: Adapter[]; npcapInstalled: boolean; npcapServiceStatus: string; netshSucceeded: boolean; netshDriversOutput: string; wlanInterfacesSucceeded: boolean; wlanInterfacesOutput: string; awdlTxVerified: boolean; awdlRxVerified: boolean; findings: string[]; nativeWlanInterfaces?: NativeInterface[]; nativeWlanError?: string };
 type RadioStatus = { backend: string; ready: boolean; explanation: string };
+type SelectedFile = { path: string; name: string; size: number; fileType: string };
+type ObservedPeer = { mac: string; name: string | null; linkLocalAddress: string; version: number | null; deviceClass: number | null; channels: number[] | null; rssi: number | null; actionFrames: number; airDropServiceVerified: boolean };
+type ObservedService = { instance: string; host: string; address: string; port: number; flags: number; identityVerified: boolean };
+type Observations = { peers: ObservedPeer[]; services: ObservedService[] };
 let paths: string[] = [];
-let status: RadioStatus | null = null;
+let selectionVersion = 0;
 const root = document.querySelector<HTMLDivElement>('#app')!;
 root.innerHTML = `
  <div class="shell"><aside class="sidebar"><div class="logo"><span class="logo-icon">↗</span><span>WinDrop</span></div>
- <div class="navitem selected">◉ &nbsp; Compartir</div><div class="navitem">◌ &nbsp; Dispositivos cercanos</div><div class="navitem">⚙ &nbsp; Diagnóstico</div>
- <div class="sidebar-foot">Open source · Windows 10 / 11<br/>Versión 0.4.0</div></aside>
+ <a class="navitem selected" href="#share">◉ &nbsp; Compartir</a><a class="navitem" href="#nearby">◌ &nbsp; Dispositivos cercanos</a><a class="navitem" href="#diagnostics">⚙ &nbsp; Diagnóstico</a>
+ <div class="sidebar-foot">Open source · Windows 10 / 11<br/>Versión 0.5.0</div></aside>
  <main class="content"><header><div><div class="eyebrow">TRANSFERENCIAS INALÁMBRICAS</div><h1>Comparte sin cables.</h1><p class="sub">Diseñado para transferir archivos con dispositivos Apple mediante AirDrop.</p></div><span id="state" class="state">Comprobando…</span></header>
  <section class="notice" id="notice" role="status">Cargando estado de la radio…</section>
- <div class="layout"><section class="panel"><div class="panel-heading"><h2>Archivos para enviar</h2><span id="filecount">0 archivos</span></div><button class="droparea" id="choose"><span class="big">⇧</span><strong>Seleccionar archivos</strong><small>Elige uno o varios archivos desde tu ordenador</small></button><div id="files" class="files"></div></section>
- <section class="panel"><div class="panel-heading"><h2>Dispositivos cercanos</h2><button class="tiny" id="refresh">Actualizar</button></div><div class="empty"><span class="big">◎</span><strong>Sin dispositivos detectados</strong><small id="peerhelp">Primero es necesario activar una conexión AWDL compatible.</small></div><button class="primary" id="send" disabled>Enviar archivos</button></section></div>
- <section class="panel diagnostics"><div class="panel-heading"><h2>Diagnóstico de Wi-Fi</h2><button class="tiny" id="scan">Examinar radio</button></div><div id="adapters">Pulsa «Examinar radio» para consultar Npcap, modos Wi-Fi y las interfaces WLAN de Windows.</div><div id="report"></div><div id="capturebox"><h2>Captura pasiva Npcap</h2><p class="sub">Inspección de 5 segundos, sin cambiar el modo Wi-Fi ni almacenar paquetes. No habilita AirDrop.</p><div class="capture-row"><select id="captureinterface" aria-label="Interfaz Npcap"><option value="">Consultar interfaces Npcap…</option></select><button class="tiny" id="recheck">Consultar Npcap</button><button class="tiny" id="capture" disabled>Capturar 5 segundos</button></div><div id="captureresult" role="status"></div></div></section>
+ <div class="layout" id="share"><section class="panel"><div class="panel-heading"><h2>Archivos para enviar</h2><span id="filecount">0 archivos</span></div><button class="droparea" id="choose"><span class="big">⇧</span><strong>Seleccionar o arrastrar archivos</strong><small>Se comprobarán los nombres y tamaños antes del envío</small></button><div id="files" class="files"></div><button class="tiny" id="clearfiles" hidden>Vaciar selección</button></section>
+ <section class="panel" id="nearby"><div class="panel-heading"><h2>Peers AWDL observados</h2><button class="tiny" id="refresh">Actualizar</button></div><div id="peers" class="empty"><span class="big">◎</span><strong>Sin observaciones recientes</strong><small>Ejecuta una captura pasiva en una interfaz con enlace 802.11.</small></div><p class="sub">Una observación AWDL no confirma identidad Apple ni un servicio AirDrop disponible.</p><button class="primary" id="send" disabled title="Requiere radio AWDL TX/RX y ruta IPv6 verificadas">Envío pendiente de radio compatible</button></section></div>
+ <section class="panel diagnostics" id="diagnostics"><div class="panel-heading"><h2>Diagnóstico de Wi-Fi</h2><button class="tiny" id="scan">Examinar radio</button></div><div id="adapters">Pulsa «Examinar radio» para consultar Npcap, modos Wi-Fi y las interfaces WLAN de Windows.</div><div id="report"></div><div id="capturebox"><h2>Captura pasiva Npcap</h2><p class="sub">Analiza hasta 5 segundos o 10 000 paquetes sin cambiar el modo Wi-Fi. Conserva solo metadatos de peers AWDL en memoria, durante 30 segundos. No habilita AirDrop.</p><div class="capture-row"><select id="captureinterface" aria-label="Interfaz Npcap"><option value="">Consultar interfaces Npcap…</option></select><button class="tiny" id="recheck">Consultar Npcap</button><button class="tiny" id="capture" disabled>Capturar 5 segundos</button><button class="tiny" id="cancelcapture" hidden>Cancelar captura</button></div><div id="captureresult" role="status" aria-live="polite"></div></div></section>
+ <section class="panel diagnostics"><h2>Recepción y transferencias</h2><p class="sub">La aplicación todavía no escucha solicitudes AirDrop ni anuncia este equipo. El motor TLS y de archivos necesita un enlace AWDL IPv6 operativo para conectar con dispositivos Apple.</p><div class="empty compact">No hay transferencias realizadas.</div></section>
  <footer>WinDrop es un proyecto independiente y no está afiliado a Apple Inc. AirDrop es una marca de Apple.</footer></main></div>`;
 const el = (id: string) => document.getElementById(id)!;
 function message(msg: string) { el('notice').textContent = msg; }
 async function loadStatus() {
-  try { status = await invoke<RadioStatus>('app_status');
+  try { const status = await invoke<RadioStatus>('app_status');
     el('state').textContent = status.ready ? 'Radio disponible' : 'AWDL no disponible';
     el('state').className = 'state ' + (status.ready ? 'ready' : 'notready');
     message(status.explanation);
   } catch (e) { message(`Error al consultar estado: ${String(e)}`); }
 }
+function bytesLabel(size: number) {
+  return new Intl.NumberFormat('es-ES', { maximumFractionDigits: 1 }).format(size / (1024 * 1024)) + ' MiB';
+}
+async function selectFiles(chosen: string[]) {
+  const version = ++selectionVersion;
+  try {
+    const selected = await invoke<SelectedFile[]>('prepare_files', { paths: chosen });
+    if (version !== selectionVersion) return;
+    paths = selected.map(f => f.path);
+    el('filecount').textContent = `${paths.length} archivo(s) · ${bytesLabel(selected.reduce((n, f) => n + f.size, 0))}`;
+    const list = el('files'); list.replaceChildren();
+    for (const file of selected) {
+      const div = document.createElement('div'); div.className = 'filename';
+      div.textContent = `${file.name} · ${bytesLabel(file.size)}`; div.title = file.path; list.append(div);
+    }
+    el('clearfiles').hidden = false;
+    message('Archivos comprobados. El envío a Apple sigue pendiente de un enlace AWDL compatible.');
+  } catch (error) { if (version === selectionVersion) message(`Selección rechazada: ${String(error)}`); }
+}
+el('clearfiles').addEventListener('click', () => {
+  selectionVersion++; paths = []; el('files').replaceChildren(); el('filecount').textContent = '0 archivos'; el('clearfiles').hidden = true;
+});
 el('choose').addEventListener('click', async () => {
   try {
     const chosen = await open({ multiple: true, directory: false, title: 'Seleccionar archivos para WinDrop' });
     if (!chosen) return;
-    paths = Array.isArray(chosen) ? chosen : [chosen];
-    el('filecount').textContent = `${paths.length} archivo(s)`;
-    const list = el('files'); list.replaceChildren();
-    for (const path of paths) { const div = document.createElement('div'); div.className = 'filename'; div.textContent = '📄 ' + (path.split(/[\\/]/).pop() || path); list.append(div); }
+    await selectFiles(Array.isArray(chosen) ? chosen : [chosen]);
   } catch (e) { message(`No se pudieron seleccionar archivos: ${String(e)}`); }
 });
+getCurrentWebviewWindow().onDragDropEvent(event => {
+  el('choose').classList.toggle('dragging', event.payload.type === 'over' || event.payload.type === 'enter');
+  if (event.payload.type === 'drop') void selectFiles(event.payload.paths);
+}).then(unlisten => window.addEventListener('beforeunload', unlisten, { once: true }))
+  .catch(error => message(`Arrastrar archivos no está disponible: ${String(error)}`));
 el('scan').addEventListener('click', async () => {
   el('adapters').textContent = 'Analizando adaptadores, controladores y Npcap…';
   el('report').replaceChildren();
@@ -58,6 +89,10 @@ el('scan').addEventListener('click', async () => {
     const summary = document.createElement('p'); summary.className = 'diagnostic-summary';
     summary.textContent = `Npcap: ${info.npcapInstalled ? 'detectado' : 'no detectado'} · Servicio: ${info.npcapServiceStatus} · AWDL TX/RX: no verificado`;
     report.append(summary);
+    const native = document.createElement('details');
+    const nativeHeading = document.createElement('summary'); nativeHeading.textContent = 'Native Wi-Fi API: consultas directas';
+    const nativePre = document.createElement('pre'); nativePre.textContent = info.nativeWlanError || JSON.stringify(info.nativeWlanInterfaces ?? [], null, 2);
+    native.append(nativeHeading, nativePre); report.append(native);
     const winInterfaces = document.createElement('details');
     const intHeading = document.createElement('summary'); intHeading.textContent = 'Ver interfaces WLAN de Windows';
     const intPre = document.createElement('pre'); intPre.textContent = info.wlanInterfacesOutput || 'Sin información WLAN';
@@ -78,7 +113,30 @@ el('scan').addEventListener('click', async () => {
   } catch (e) { el('adapters').textContent = `Error durante el diagnóstico: ${String(e)}`; }
 });
 type PcapInterface = { name: string; description: string; rfmonCapability: string };
-type PcapCapture = { interface: string; linkType: number; linkDescription: string; packets: number; bytes: number; awdlVerified: boolean; observations: string[] };
+type PcapCapture = { interface: string; linkType: number; linkDescription: string; packets: number; bytes: number; awdlVerified: boolean; observations: string[]; awdlActionFrames: number; awdlIpv6Packets: number; malformedFrames: number; elapsedMs: number; cancelled: boolean; peers: ObservedPeer[] };
+async function loadPeers() {
+  try {
+    const observations = await invoke<Observations>('discover_peers');
+    const peers = observations.peers;
+    const list = el('peers'); list.replaceChildren(); list.className = peers.length ? 'peer-list' : 'empty';
+    if (!peers.length) { list.textContent = 'Sin peers AWDL observados en los últimos 30 segundos. Esto no demuestra ausencia de dispositivos Apple.'; }
+    for (const peer of peers) {
+      const row = document.createElement('div'); row.className = 'adapter';
+      const name = document.createElement('strong'); name.textContent = peer.name || 'Peer sin nombre anunciado';
+      const metadata = document.createElement('small');
+      metadata.textContent = `${peer.mac} · ${peer.rssi === null ? 'señal no informada' : peer.rssi + ' dBm'} · ${peer.actionFrames} tramas de acción`;
+      const channel = document.createElement('small'); channel.textContent = `Canales anunciados: ${peer.channels?.join(', ') || 'no informados'}`;
+      const warning = document.createElement('small'); warning.textContent = 'Identidad y servicio AirDrop sin verificar';
+      row.append(name, metadata, channel, warning); list.append(row);
+    }
+    for (const service of observations.services) {
+      const row = document.createElement('div'); row.className = 'adapter';
+      const name = document.createElement('strong'); name.textContent = `Servicio anunciado: ${service.instance}`;
+      const metadata = document.createElement('small'); metadata.textContent = `${service.host} · [${service.address}]:${service.port} · Identidad y conexión sin verificar`;
+      row.append(name, metadata); list.append(row);
+    }
+  } catch (error) { message(`No se pudieron consultar observaciones: ${String(error)}`); }
+}
 async function loadPcap() {
   const select = el('captureinterface') as HTMLSelectElement;
   select.replaceChildren(); (el('capture') as HTMLButtonElement).disabled = true;
@@ -99,16 +157,19 @@ el('capture').addEventListener('click', async () => {
   const select = el('captureinterface') as HTMLSelectElement;
   const button = el('capture') as HTMLButtonElement;
   if (!select.value) return;
-  button.disabled = true; el('captureresult').textContent = 'Capturando de forma pasiva durante 5 segundos…';
+  button.disabled = true; select.disabled = true; (el('recheck') as HTMLButtonElement).disabled = true;
+  el('cancelcapture').hidden = false; el('captureresult').textContent = 'Capturando de forma pasiva durante 5 segundos…';
   try {
     const capture = await invoke<PcapCapture>('npcap_capture', { interface: select.value });
-    el('captureresult').textContent = `Captura finalizada: ${capture.packets} paquetes, ${capture.bytes} bytes · enlace ${capture.linkType}: ${capture.linkDescription}. AWDL: NO verificado. No se han guardado contenidos.`;
+    el('captureresult').textContent = `${capture.cancelled ? 'Captura cancelada' : 'Captura finalizada'} en ${capture.elapsedMs} ms: ${capture.packets} paquetes, ${capture.bytes} bytes · ${capture.linkDescription}. AWDL: ${capture.awdlActionFrames} tramas de acción y ${capture.awdlIpv6Packets} paquetes IPv6; ${capture.malformedFrames} tramas malformadas. Transmisión y AirDrop sin verificar.`;
+    await loadPeers();
   } catch (e) { el('captureresult').textContent = `Error de captura: ${String(e)}`; }
-  finally { button.disabled = false; }
+  finally { button.disabled = false; select.disabled = false; (el('recheck') as HTMLButtonElement).disabled = false; el('cancelcapture').hidden = true; }
+});
+el('cancelcapture').addEventListener('click', async () => {
+  try { await invoke('cancel_capture'); } catch (error) { message(`No se pudo cancelar la captura: ${String(error)}`); }
 });
 loadPcap();
-el('refresh').addEventListener('click', async () => {
-  if (!status?.ready) { message('No se pueden buscar dispositivos: falta el backend AWDL nativo.'); return; }
-  try { await invoke('discover_peers'); } catch (e) { message(String(e)); }
-});
+el('refresh').addEventListener('click', loadPeers);
+setInterval(() => { if (!document.hidden) void loadPeers(); }, 5000);
 loadStatus();

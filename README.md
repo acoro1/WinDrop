@@ -4,44 +4,83 @@
 
 ## Estado actual
 
-**Código inicial de aplicación de escritorio; NO es todavía un cliente AirDrop operativo.** Incluye interfaz funcional para seleccionar archivos, diagnóstico básico de adaptadores Wi-Fi en Windows, comandos nativos preparados para descubrimiento y envío, y estados de error explícitos. No implementa aún captura/inyección AWDL ni transferencias reales. No se han probado compilaciones Windows en el entorno de creación.
+**Versión 0.5.0: aplicación compilable y motor de protocolo integrado; todavía NO es un cliente AirDrop operativo.**
+
+Incluye captura pasiva Npcap con cancelación y lecturas no bloqueantes, análisis
+802.11/Radiotap/AWDL, peers observados y anuncios mDNS `_airdrop._tcp`, consultas
+directas a Native Wi-Fi y selección de archivos mediante diálogo o arrastre.
+Integra los núcleos MIT `owly-awdl` y `owly-airdrop` en una revisión fija.
+
+El motor Rust hace `/Discover`, `/Ask` y `/Upload` mediante TLS sobre IPv6,
+con aceptación o rechazo, progreso, cancelación y extracción en staging.
+Se prueba con sockets TLS y archivos reales **en el mismo PC**. La interfaz no
+activa ese transporte con dispositivos Apple porque falta una radio AWDL
+bidireccional y su enlace IPv6. No inventa dispositivos ni transferencias.
+
+El equipo Intel Wireless-AC 9462 / 23.160.0.4 probado expone `managed`,
+Npcap declara monitor no disponible y entrega Ethernet, no tramas 802.11.
+Véase [estado y evidencia](docs/STATUS.md), incluida la matriz de pendientes.
 
 ## Ejecutar en Windows
 
-Requisitos: Node.js LTS, Rust estable, Visual Studio C++ Build Tools con Windows SDK y WebView2 (instalado habitualmente en Windows 11).
+Requisitos: Node.js 22, Rust estable, Visual Studio C++ Build Tools con Windows SDK y WebView2. Owly requiere Rust 1.88 o posterior; esta sesión utiliza Rust 1.99.1. Npcap es opcional, debe instalarse por separado para capturar y no se redistribuye con WinDrop.
 
 ```powershell
-npm install
+npm ci
 npm run dev
 ```
 
-Para crear un instalador cuando el proyecto compile:
+Para validar y crear instaladores Windows x64:
 
 ```powershell
-npm run build
+npm run web:build
+cargo check --locked --manifest-path src-tauri/Cargo.toml
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+npm run build -- --ci
 ```
 
-La compilación de Windows debe realizarse en Windows (o CI Windows). Comprobar el resultado con un dispositivo Apple real antes de publicar builds como funcionales.
+Los artefactos se generan en `src-tauri/target/release/bundle/nsis/` y
+`src-tauri/target/release/bundle/msi/`. Son compilaciones de investigación sin
+firma, no una prueba de compatibilidad AirDrop. No instalan controladores.
+
+Diagnóstico sin abrir la interfaz:
+
+```powershell
+cargo run --locked --manifest-path src-tauri/Cargo.toml --bin windrop-diag
+cargo run --locked --manifest-path src-tauri/Cargo.toml --bin windrop-diag -- --npcap
+```
+
+Para capturar, usa `-- --capture '<nombre exacto enumerado por Npcap>'`.
+La captura no cambia el modo ni el canal del adaptador. Los informes pueden
+contener SSID, MAC y GUID: revisarlos antes de compartirlos.
 
 ## Estructura
 
 - `src/`: interfaz y flujo de selección de archivos.
-- `src-tauri/src/`: comandos Rust nativos, diagnóstico de adaptadores y puntos de integración AWDL.
-- `docs/ARCHITECTURE.md`: contrato previsto y riesgos técnicos.
+- `src-tauri/src/awdl.rs`: integración del núcleo portátil, validación Radiotap/FCS, peers y mDNS pasivo.
+- `src-tauri/src/radio.rs`, `npcap.rs`, `wlan.rs`: abstracción de captura y backend Windows.
+- `src-tauri/src/airdrop.rs`: transporte, validación de archivos y pruebas TLS sobre IPv6 local.
+- `docs/ARCHITECTURE.md`: arquitectura y límites de integración.
 - `docs/ROADMAP.md`: tareas de implementación dentro de la aplicación completa.
 
-## Referencias externas (NO incluidas en este código)
+## Dependencias y referencias
 
-- https://github.com/ZyphrZero/omdrop-windows — cliente Windows + puente ESP32, referencia de transferencias; revisar LICENSE antes de reutilizar archivos.
-- https://github.com/t4t5/omdrop-owl — backend Linux AWDL.
-- https://github.com/seemoo-lab/owl — implementación AWDL.
+- [Owly](https://github.com/t4t5/owly), antes `omdrop-owl`: núcleos Rust MIT integrados, sin backend Linux.
+- [OWL](https://github.com/seemoo-lab/owl): referencia GPLv3, sin copiar su código.
+- [Wayline](https://github.com/ZyphrZero/Wayline), antes `omdrop-windows`: referencia con puente ESP32, sin copiar su código.
+
+Véase [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). El código propio se distribuye bajo [MIT](LICENSE).
 
 ## Marcas
 
 WinDrop es independiente. Apple y AirDrop son marcas de Apple Inc. No se implica patrocinio ni afiliación.
 
 
-## Actualización 0.2.0 — diagnóstico inalámbrico integrado
+## Historial anterior a 0.5.0
+
+Las notas siguientes describen versiones antiguas y sus limitaciones de entonces.
+
+### Actualización 0.2.0 — diagnóstico inalámbrico integrado
 
 En la pantalla de WinDrop, pulsa **Examinar radio** para obtener la lista de adaptadores físicos, información del controlador Wi-Fi, presencia de Npcap y salida de `netsh wlan show drivers`. El botón **Copiar informe JSON** permite guardar los resultados. No se envían datos fuera del equipo.
 
@@ -49,7 +88,7 @@ En la pantalla de WinDrop, pulsa **Examinar radio** para obtener la lista de ada
 
 Para actualizar desde 0.1.0, cierra `npm run dev`, haz una copia de tu proyecto, sustituye los archivos del ZIP y ejecuta `npm install` y `npm run dev`. Los iconos Windows necesarios para la compilación se incluyen en esta versión.
 
-## 0.3.0 — Inspección de interfaces WLAN
+### 0.3.0 — Inspección de interfaces WLAN
 
 El diagnóstico integrado consulta `netsh wlan show interfaces` (información de WLAN
 expuesta por Windows) y `WlanHelper.exe <adaptador> modes` para cada adaptador
@@ -65,7 +104,7 @@ para modificar el modo Wi-Fi y no captura ni inyecta tráfico 802.11.
 Esta versión está preparada para compilarse en Windows, pero no se ha
 compilado ni ejecutado en hardware Windows desde este entorno.
 
-## 0.4.0 — Integración real de Npcap
+### 0.4.0 — Integración real de Npcap
 
 - Enumeración directa con `pcap_findalldevs`; consulta de `pcap_can_set_rfmon` por interfaz.
 - Captura **pasiva** durante hasta 5 segundos mediante `pcap_create`, `pcap_activate`, `pcap_datalink` y `pcap_next_ex`.
