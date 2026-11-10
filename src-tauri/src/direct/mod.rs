@@ -1,0 +1,695 @@
+//! WinDrop Direct: local browser transport, independent of the AWDL radio gate.
+pub mod commands;
+pub use crate::transport::Transfer;
+mod http;
+#[cfg(test)]
+mod tests;
+use crate::{
+    files,
+    transport::{Capabilities, TransferTransport},
+};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    net::{Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tempfile::NamedTempFile;
+use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
+
+pub(super) const PAIR_TTL: u64 = 120;
+pub(super) const SESSION_TTL: u64 = 3600;
+pub(super) fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+pub(super) type ApiError = (axum::http::StatusCode, &'static str);
+pub(super) fn bad(message: &'static str) -> ApiError {
+    (axum::http::StatusCode::BAD_REQUEST, message)
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub destination: PathBuf,
+    /// Zero means use current free space minus the reserved safety margin.
+    pub quota_bytes: u64,
+    pub tls_cert: Option<PathBuf>,
+    pub tls_key: Option<PathBuf>,
+    pub hostname: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub code: String,
+    pub phase: String,
+    pub expires_at: u64,
+    #[serde(skip)]
+    pub(super) secret_hash: String,
+    #[serde(skip)]
+    pub(super) ip: String,
+}
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedFile {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    pub sha256: String,
+    pub media_type: String,
+}
+pub(super) struct Source {
+    pub info: SharedFile,
+    pub file: Arc<File>,
+}
+pub(super) struct Incoming {
+    pub file: Option<NamedTempFile>,
+    pub offset: u64,
+    pub hash: Sha256,
+}
+pub(super) struct Entry {
+    pub info: Transfer,
+    pub cancel: CancellationToken,
+    pub file_id: Option<String>,
+}
+#[derive(Clone, Serialize)]
+pub struct Log {
+    pub at: u64,
+    pub event: String,
+    pub detail: String,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub running: bool,
+    pub url: Option<String>,
+    pub qr_svg: Option<String>,
+    pub pairing_expires_at: u64,
+    pub secure: bool,
+    pub settings: Settings,
+    pub devices: Vec<Device>,
+    pub files: Vec<SharedFile>,
+    pub transfers: Vec<Transfer>,
+    pub history: Vec<Transfer>,
+    pub logs: Vec<Log>,
+    pub capabilities: Capabilities,
+}
+pub(super) struct Core {
+    pub settings: Settings,
+    pub running: bool,
+    pub origin: String,
+    pub subnet: (Ipv4Addr, Ipv4Addr),
+    pub pair_token: String,
+    pub pairing_expires_at: u64,
+    pub last_activity: u64,
+    pub devices: BTreeMap<String, Device>,
+    pub sources: BTreeMap<String, Source>,
+    pub transfers: BTreeMap<String, Entry>,
+    pub uploads: BTreeMap<String, Arc<Mutex<Incoming>>>,
+    pub history: Vec<Transfer>,
+    pub logs: Vec<Log>,
+    pub attempts: BTreeMap<String, (u64, u32)>,
+}
+pub(super) struct Inner {
+    pub core: Mutex<Core>,
+    pub stop: Mutex<CancellationToken>,
+    pub handle: Mutex<Option<axum_server::Handle>>,
+    pub streams: Arc<Semaphore>,
+    pub requests: Arc<Semaphore>,
+    pub data_dir: PathBuf,
+}
+#[derive(Clone)]
+pub struct DirectTransport(pub(super) Arc<Inner>);
+
+#[derive(Serialize)]
+pub struct Interface {
+    pub address: String,
+    pub name: String,
+}
+pub fn interfaces() -> Result<Vec<Interface>, String> {
+    let mut out = vec![];
+    for iface in if_addrs::get_if_addrs().map_err(|e| e.to_string())? {
+        if let if_addrs::IfAddr::V4(v4) = iface.addr {
+            if (v4.ip.is_private() || v4.ip.is_loopback() || v4.ip.is_link_local())
+                && !out
+                    .iter()
+                    .any(|x: &Interface| x.address == v4.ip.to_string())
+            {
+                out.push(Interface {
+                    address: v4.ip.to_string(),
+                    name: iface.name,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+impl DirectTransport {
+    pub fn new(data_dir: PathBuf, destination: PathBuf) -> Self {
+        let settings = std::fs::read(data_dir.join("direct-settings.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Settings>(&b).ok())
+            .unwrap_or(Settings {
+                destination,
+                quota_bytes: 0,
+                tls_cert: None,
+                tls_key: None,
+                hostname: String::new(),
+            });
+        let history = std::fs::read(data_dir.join("direct-history.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Vec<Transfer>>(&b).ok())
+            .unwrap_or_default();
+        Self(Arc::new(Inner {
+            core: Mutex::new(Core {
+                settings,
+                running: false,
+                origin: String::new(),
+                subnet: (Ipv4Addr::LOCALHOST, Ipv4Addr::new(255, 0, 0, 0)),
+                pair_token: String::new(),
+                pairing_expires_at: 0,
+                last_activity: now(),
+                devices: BTreeMap::new(),
+                sources: BTreeMap::new(),
+                transfers: BTreeMap::new(),
+                uploads: BTreeMap::new(),
+                history,
+                logs: vec![],
+                attempts: BTreeMap::new(),
+            }),
+            stop: Mutex::new(CancellationToken::new()),
+            handle: Mutex::new(None),
+            streams: Arc::new(Semaphore::new(4)),
+            requests: Arc::new(Semaphore::new(32)),
+            data_dir,
+        }))
+    }
+    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, Core> {
+        self.0.core.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub(super) fn log(core: &mut Core, event: &str, detail: &str) {
+        core.logs.push(Log {
+            at: now(),
+            event: event.into(),
+            detail: detail.into(),
+        });
+        if core.logs.len() > 128 {
+            core.logs.remove(0);
+        }
+    }
+    pub(super) fn save(&self, core: &Core) -> Result<(), String> {
+        std::fs::create_dir_all(&self.0.data_dir).map_err(|e| e.to_string())?;
+        for (name, bytes) in [
+            (
+                "direct-settings.json",
+                serde_json::to_vec_pretty(&core.settings),
+            ),
+            (
+                "direct-history.json",
+                serde_json::to_vec_pretty(&core.history),
+            ),
+        ] {
+            let mut temp = NamedTempFile::new_in(&self.0.data_dir).map_err(|e| e.to_string())?;
+            use std::io::Write;
+            temp.write_all(&bytes.map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            temp.persist(self.0.data_dir.join(name))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+    pub(super) fn archive(&self, core: &mut Core, id: &str) {
+        if let Some(t) = core.transfers.get(id) {
+            core.history.retain(|h| h.id != id);
+            core.history.push(t.info.clone());
+            if core.history.len() > 200 {
+                core.history.remove(0);
+            }
+            if self.save(core).is_err() {
+                Self::log(
+                    core,
+                    "history_error",
+                    "No se pudo guardar el historial local",
+                );
+            }
+        }
+    }
+    pub fn snapshot(&self) -> Result<Snapshot, String> {
+        let c = self.lock();
+        let url = (c.running && c.pairing_expires_at > now() && !c.pair_token.is_empty())
+            .then(|| format!("{}/#{}", c.origin, c.pair_token));
+        let qr_svg = url
+            .as_ref()
+            .and_then(|url| qrcode::QrCode::new(url.as_bytes()).ok())
+            .map(|qr| {
+                qr.render::<qrcode::render::svg::Color>()
+                    .min_dimensions(240, 240)
+                    .build()
+            });
+        Ok(Snapshot {
+            running: c.running,
+            secure: c.origin.starts_with("https:"),
+            url,
+            qr_svg,
+            pairing_expires_at: c.pairing_expires_at,
+            settings: c.settings.clone(),
+            devices: c.devices.values().cloned().collect(),
+            files: c.sources.values().map(|s| s.info.clone()).collect(),
+            transfers: c.transfers.values().map(|e| e.info.clone()).collect(),
+            history: c.history.clone(),
+            logs: c.logs.clone(),
+            capabilities: self.capabilities(),
+        })
+    }
+    pub fn rotate(&self) -> Result<(), String> {
+        let token = files::random_id()?;
+        let mut c = self.lock();
+        c.pair_token = token;
+        c.pairing_expires_at = now() + PAIR_TTL;
+        Self::log(&mut c, "qr_rotated", "Invitación temporal renovada");
+        Ok(())
+    }
+    pub fn configure(&self, settings: Settings) -> Result<(), String> {
+        let mut c = self.lock();
+        if c.running {
+            return Err("Detén Direct antes de cambiar la configuración".into());
+        }
+        if !settings.destination.is_absolute() {
+            return Err("Destino absoluto requerido".into());
+        }
+        std::fs::create_dir_all(&settings.destination).map_err(|e| e.to_string())?;
+        // Local desktop chooses the directory, never a browser request.
+        let meta = std::fs::symlink_metadata(&settings.destination).map_err(|e| e.to_string())?;
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err("Destino no es un directorio regular".into());
+        }
+        if settings.hostname.len() > 253
+            || !settings
+                .hostname
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        {
+            return Err("Hostname TLS no válido".into());
+        }
+        if settings.tls_cert.is_some() != settings.tls_key.is_some() {
+            return Err("HTTPS requiere certificado y clave PEM".into());
+        }
+        c.settings = settings;
+        self.save(&c)
+    }
+    pub async fn start(
+        &self,
+        address: String,
+        port: u16,
+        allow_plaintext: bool,
+    ) -> Result<Snapshot, String> {
+        let ip: Ipv4Addr = address
+            .parse()
+            .map_err(|_| "Selecciona una interfaz IPv4 local")?;
+        let subnet = if_addrs::get_if_addrs()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find_map(|i| match i.addr {
+                if_addrs::IfAddr::V4(v)
+                    if v.ip == ip
+                        && (ip.is_private() || ip.is_loopback() || ip.is_link_local()) =>
+                {
+                    Some((v.ip, v.netmask))
+                }
+                _ => None,
+            })
+            .ok_or("No se permite escuchar en una dirección pública o no local")?;
+        let settings = {
+            let mut c = self.lock();
+            if c.running {
+                return Err("Direct ya está iniciado".into());
+            }
+            if self.0.handle.lock().unwrap().is_some() {
+                return Err("El servidor anterior todavía se está cerrando".into());
+            }
+            if c.settings.tls_cert.is_none() && !allow_plaintext {
+                return Err(
+                    "Confirma HTTP sin cifrado en una red de confianza o configura HTTPS".into(),
+                );
+            }
+            c.running = true;
+            c.settings.clone()
+        };
+        let result = self.start_server(ip, subnet, port, settings).await;
+        if let Err(e) = result {
+            self.lock().running = false;
+            return Err(e);
+        }
+        self.snapshot()
+    }
+    async fn start_server(
+        &self,
+        ip: Ipv4Addr,
+        subnet: (Ipv4Addr, Ipv4Addr),
+        port: u16,
+        settings: Settings,
+    ) -> Result<(), String> {
+        std::fs::create_dir_all(&settings.destination).map_err(|e| e.to_string())?;
+        let listener = std::net::TcpListener::bind(SocketAddr::from((ip, port)))
+            .map_err(|e| format!("No se puede abrir el puerto local: {e}"))?;
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let bound = listener.local_addr().map_err(|e| e.to_string())?;
+        let tls = if let (Some(cert), Some(key)) = (&settings.tls_cert, &settings.tls_key) {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            Some(
+                axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key)
+                    .await
+                    .map_err(|e| format!("Certificado/clave HTTPS inválidos: {e}"))?,
+            )
+        } else {
+            None
+        };
+        let host = if settings.hostname.is_empty() {
+            ip.to_string()
+        } else {
+            settings.hostname.clone()
+        };
+        {
+            let mut c = self.lock();
+            c.origin = format!(
+                "{}://{}:{}",
+                if tls.is_some() { "https" } else { "http" },
+                host,
+                bound.port()
+            );
+            c.subnet = subnet;
+            c.last_activity = now();
+            Self::log(
+                &mut c,
+                "server_started",
+                "Servidor limitado a la interfaz local elegida",
+            );
+        }
+        self.rotate()?;
+        let handle = axum_server::Handle::new();
+        *self.0.handle.lock().unwrap() = Some(handle.clone());
+        let stop = CancellationToken::new();
+        *self.0.stop.lock().unwrap() = stop.clone();
+        let service =
+            http::router(self.clone()).into_make_service_with_connect_info::<SocketAddr>();
+        let this = self.clone();
+        tokio::spawn(async move {
+            let result = match tls {
+                Some(tls) => {
+                    axum_server::from_tcp_rustls(listener, tls)
+                        .handle(handle.clone())
+                        .serve(service)
+                        .await
+                }
+                None => {
+                    axum_server::from_tcp(listener)
+                        .handle(handle.clone())
+                        .serve(service)
+                        .await
+                }
+            };
+            stop.cancel();
+            let mut c = this.lock();
+            c.running = false;
+            if result.is_err() {
+                Self::log(
+                    &mut c,
+                    "server_error",
+                    "El listener local ha terminado con error",
+                );
+            }
+            *this.0.handle.lock().unwrap() = None;
+        });
+        let this = self.clone();
+        let stop = self.0.stop.lock().unwrap().clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! { _ = stop.cancelled() => break, _ = tokio::time::sleep(Duration::from_secs(5)) => {} }
+                this.expire();
+                if now().saturating_sub(this.lock().last_activity) > 900 {
+                    this.stop();
+                    break;
+                }
+            }
+        });
+        Ok(())
+    }
+    pub fn stop(&self) {
+        let mut c = self.lock();
+        c.running = false;
+        c.pair_token.clear();
+        c.pairing_expires_at = 0;
+        let ids: Vec<_> = c
+            .transfers
+            .iter()
+            .filter(|(_, t)| !terminal(&t.info.phase))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.cancel_locked(&mut c, &id, "cancelled");
+        }
+        c.uploads.clear();
+        c.devices.clear();
+        c.sources.clear();
+        self.0.stop.lock().unwrap().cancel();
+        if let Some(handle) = self.0.handle.lock().unwrap().as_ref() {
+            handle.graceful_shutdown(Some(Duration::from_secs(2)));
+        }
+        Self::log(
+            &mut c,
+            "server_stopped",
+            "Sesiones revocadas y temporales liberados",
+        );
+    }
+    pub fn revoke(&self, peer: &str) -> Result<(), String> {
+        let mut c = self.lock();
+        c.devices.remove(peer).ok_or("Dispositivo no encontrado")?;
+        let ids: Vec<_> = c
+            .transfers
+            .iter()
+            .filter(|(_, e)| e.info.peer_id == peer && !terminal(&e.info.phase))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.cancel_locked(&mut c, &id, "cancelled");
+        }
+        Self::log(
+            &mut c,
+            "device_revoked",
+            "Autorización y transferencias del dispositivo revocadas",
+        );
+        Ok(())
+    }
+    pub(super) fn cancel_locked(&self, c: &mut Core, id: &str, phase: &str) {
+        if let Some(t) = c.transfers.get_mut(id) {
+            if terminal(&t.info.phase) {
+                return;
+            }
+            t.cancel.cancel();
+            t.info.phase = phase.into();
+            t.info.updated_at = now();
+        }
+        c.uploads.remove(id);
+        self.archive(c, id);
+    }
+    pub fn expire(&self) {
+        let peers: Vec<_> = self
+            .lock()
+            .devices
+            .values()
+            .filter(|d| d.expires_at <= now())
+            .map(|d| d.id.clone())
+            .collect();
+        for peer in peers {
+            let _ = self.revoke(&peer);
+        }
+        let mut c = self.lock();
+        let ids: Vec<_> = c
+            .transfers
+            .iter()
+            .filter(|(_, e)| {
+                !terminal(&e.info.phase) && now().saturating_sub(e.info.updated_at) > 900
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.cancel_locked(&mut c, &id, "expired");
+        }
+        c.attempts
+            .retain(|_, (at, _)| now().saturating_sub(*at) < 60);
+        // Bounded metadata; completed records remain in the persisted history.
+        if c.transfers.len() > 128 {
+            c.transfers.retain(|_, e| !terminal(&e.info.phase));
+        }
+    }
+    pub fn share(&self, paths: Vec<String>) -> Result<(), String> {
+        if paths.len() > 4096 {
+            return Err("Máximo 4096 archivos por selección".into());
+        }
+        let mut sources = BTreeMap::new();
+        for p in paths {
+            let path = PathBuf::from(p);
+            if !path.is_absolute() {
+                return Err("Ruta absoluta requerida".into());
+            }
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or("Nombre inválido")?
+                .to_string();
+            files::valid_name(&name)?;
+            let file = files::open_shared(&path).map_err(|e| e.to_string())?;
+            let info = SharedFile {
+                id: files::random_id()?,
+                name: name.clone(),
+                size: file.metadata().map_err(|e| e.to_string())?.len(),
+                sha256: files::hash_file(&file).map_err(|e| e.to_string())?,
+                media_type: files::media_type(&name).into(),
+            };
+            sources.insert(
+                info.id.clone(),
+                Source {
+                    info,
+                    file: Arc::new(file),
+                },
+            );
+        }
+        let mut c = self.lock();
+        c.sources = sources;
+        Self::log(
+            &mut c,
+            "selection_changed",
+            "Selección explícita disponible para dispositivos aprobados",
+        );
+        Ok(())
+    }
+}
+pub(super) fn terminal(phase: &str) -> bool {
+    matches!(
+        phase,
+        "completed" | "rejected" | "cancelled" | "expired" | "failed"
+    )
+}
+impl TransferTransport for DirectTransport {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            transport: "direct".into(),
+            available: true,
+            pairing: true,
+            send: true,
+            receive: true,
+            resume: true,
+            reason: None,
+        }
+    }
+    fn discover(&self) -> Result<serde_json::Value, String> {
+        Ok(
+            serde_json::to_value(self.lock().devices.values().cloned().collect::<Vec<_>>())
+                .unwrap(),
+        )
+    }
+    fn pair(&self, peer: &str, accept: bool) -> Result<(), String> {
+        if !accept {
+            return self.revoke(peer);
+        }
+        let mut c = self.lock();
+        let d = c.devices.get_mut(peer).ok_or("Solicitud inexistente")?;
+        if d.expires_at <= now() {
+            return Err("Solicitud caducada".into());
+        }
+        d.phase = "approved".into();
+        d.expires_at = now() + SESSION_TTL;
+        Self::log(
+            &mut c,
+            "device_approved",
+            "Emparejamiento confirmado en Windows",
+        );
+        Ok(())
+    }
+    fn establish_session(&self, peer: &str) -> Result<(), String> {
+        if self
+            .lock()
+            .devices
+            .get(peer)
+            .is_some_and(|d| d.phase == "approved" && d.expires_at > now())
+        {
+            Ok(())
+        } else {
+            Err("Dispositivo sin autorización vigente".into())
+        }
+    }
+    fn send(&self, paths: Vec<String>) -> Result<(), String> {
+        self.share(paths)
+    }
+    fn receive(&self, id: &str, accept: bool) -> Result<(), String> {
+        let mut c = self.lock();
+        let e = c.transfers.get(id).ok_or("Transferencia inexistente")?;
+        if e.info.direction != "incoming" || e.info.phase != "pending" {
+            return Err("La solicitud ya no está pendiente".into());
+        }
+        if !accept {
+            self.cancel_locked(&mut c, id, "rejected");
+            return Ok(());
+        }
+        let target = c.settings.destination.join(&e.info.name);
+        if target.exists() {
+            return Err("Ya existe un archivo con ese nombre; no se sobrescribirá".into());
+        }
+        let free = fs2::available_space(&c.settings.destination).map_err(|e| e.to_string())?;
+        let reserved: u64 = c
+            .transfers
+            .values()
+            .filter(|e| {
+                e.info.direction == "incoming"
+                    && matches!(e.info.phase.as_str(), "ready" | "receiving" | "interrupted")
+            })
+            .map(|e| e.info.size.saturating_sub(e.info.done))
+            .sum();
+        if e.info.size
+            > free
+                .saturating_sub(reserved)
+                .saturating_sub(128 * 1024 * 1024)
+        {
+            return Err("Espacio libre insuficiente para reservar esta recepción".into());
+        }
+        let file = NamedTempFile::new_in(&c.settings.destination).map_err(|e| e.to_string())?;
+        c.uploads.insert(
+            id.into(),
+            Arc::new(Mutex::new(Incoming {
+                file: Some(file),
+                offset: 0,
+                hash: Sha256::default(),
+            })),
+        );
+        let t = c.transfers.get_mut(id).unwrap();
+        t.info.phase = "ready".into();
+        t.info.updated_at = now();
+        Self::log(
+            &mut c,
+            "receive_approved",
+            "Destino local reservado; esperando bloques verificados",
+        );
+        Ok(())
+    }
+    fn cancel(&self, id: &str) -> Result<(), String> {
+        let mut c = self.lock();
+        if !c.transfers.contains_key(id) {
+            return Err("Transferencia inexistente".into());
+        }
+        self.cancel_locked(&mut c, id, "cancelled");
+        Ok(())
+    }
+    fn connection_state(&self) -> Result<serde_json::Value, String> {
+        serde_json::to_value(self.snapshot()?).map_err(|e| e.to_string())
+    }
+}

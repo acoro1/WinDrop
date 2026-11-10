@@ -1,0 +1,700 @@
+//! Actual HTTP/TLS sockets. No in-memory router substitutes for these tests.
+use super::*;
+use reqwest::{Client, Response, StatusCode};
+use serde_json::{json, Value};
+use sha2::Digest;
+
+struct Fixture {
+    s: DirectTransport,
+    dir: tempfile::TempDir,
+    url: String,
+    client: Client,
+}
+impl Fixture {
+    async fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let s = DirectTransport::new(dir.path().join("data"), dir.path().join("received"));
+        s.start("127.0.0.1".into(), 0, true).await.unwrap();
+        let url = s.lock().origin.clone();
+        Self {
+            s,
+            dir,
+            url,
+            client: Client::builder().no_proxy().build().unwrap(),
+        }
+    }
+    async fn pair(&self) -> (String, String) {
+        self.s.rotate().unwrap();
+        let token = self.s.lock().pair_token.clone();
+        let r = self
+            .client
+            .post(format!("{}/api/pair", self.url))
+            .header("x-windrop", "1")
+            .json(&json!({"token":token,"name":"Browser test"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let cookie = r.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+        let d: Device = r.json().await.unwrap();
+        (d.id, cookie)
+    }
+    async fn approved(&self) -> (String, String) {
+        let (id, c) = self.pair().await;
+        self.s.pair(&id, true).unwrap();
+        (id, c)
+    }
+    async fn offer(&self, cookie: &str, name: &str, size: u64) -> String {
+        let r = self
+            .client
+            .post(format!("{}/api/uploads", self.url))
+            .header("x-windrop", "1")
+            .header("cookie", cookie)
+            .json(&json!({"name":name,"size":size}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            r.status(),
+            StatusCode::OK,
+            "{}",
+            r.text().await.unwrap_or_default()
+        );
+        r.json::<Transfer>().await.unwrap().id
+    }
+    async fn block(
+        &self,
+        cookie: &str,
+        id: &str,
+        offset: u64,
+        data: Vec<u8>,
+        hash: Option<String>,
+    ) -> Response {
+        let hash = hash.unwrap_or_else(|| files::digest(&data));
+        self.client
+            .put(format!(
+                "{}/api/uploads/{id}/block?offset={offset}",
+                self.url
+            ))
+            .header("x-windrop", "1")
+            .header("cookie", cookie)
+            .header("x-block-sha256", hash)
+            .body(data)
+            .send()
+            .await
+            .unwrap()
+    }
+    async fn complete(&self, cookie: &str, id: &str, hash: &str) -> Response {
+        self.client
+            .post(format!("{}/api/uploads/{id}/complete", self.url))
+            .header("x-windrop", "1")
+            .header("cookie", cookie)
+            .json(&json!({"sha256":hash}))
+            .send()
+            .await
+            .unwrap()
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.s.stop();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pairing_confirmation_auth_expiration_revocation_and_origin_isolation() {
+    let f = Fixture::new().await;
+    assert!(f.s.snapshot().unwrap().qr_svg.unwrap().contains("<svg"));
+    assert_eq!(
+        f.client
+            .get(format!("{}/api/state", f.url))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let token = f.s.lock().pair_token.clone();
+    let first = f
+        .client
+        .post(format!("{}/api/pair", f.url))
+        .header("x-windrop", "1")
+        .json(&json!({"token":token,"name":"First browser"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    let cookie = first.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let peer = first.json::<Device>().await.unwrap().id;
+    let replay = f
+        .client
+        .post(format!("{}/api/pair", f.url))
+        .header("x-windrop", "1")
+        .json(&json!({"token":token,"name":"replay"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
+    let state: Value = f
+        .client
+        .get(format!("{}/api/state", f.url))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(state["device"]["phase"], "pending");
+    assert_eq!(state["files"], json!([]));
+    assert_eq!(
+        f.client
+            .post(format!("{}/api/uploads", f.url))
+            .header("x-windrop", "1")
+            .header("cookie", &cookie)
+            .json(&json!({"name":"x","size":1}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    f.s.pair(&peer, true).unwrap();
+    for (header, value) in [
+        ("origin", "http://evil.invalid"),
+        ("host", "attacker.invalid"),
+        ("sec-fetch-site", "cross-site"),
+    ] {
+        assert_eq!(
+            f.client
+                .get(format!("{}/api/state", f.url))
+                .header("cookie", &cookie)
+                .header(header, value)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    f.s.lock().devices.get_mut(&peer).unwrap().expires_at = now() - 1;
+    assert_eq!(
+        f.client
+            .get(format!("{}/api/state", f.url))
+            .header("cookie", &cookie)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    f.s.expire();
+    assert!(f.s.lock().devices.is_empty());
+    let (peer, cookie) = f.approved().await;
+    f.s.revoke(&peer).unwrap();
+    assert_eq!(
+        f.client
+            .get(format!("{}/api/state", f.url))
+            .header("cookie", cookie)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    f.s.rotate().unwrap();
+    let token = f.s.lock().pair_token.clone();
+    f.s.lock().pairing_expires_at = now() - 1;
+    assert_eq!(
+        f.client
+            .post(format!("{}/api/pair", f.url))
+            .header("x-windrop", "1")
+            .json(&json!({"token":token,"name":"expired"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(!serde_json::to_string(&f.s.snapshot().unwrap())
+        .unwrap()
+        .contains("secretHash"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn original_audio_and_arbitrary_files_round_trip_with_sha256() {
+    let f = Fixture::new().await;
+    let (_, cookie) = f.approved().await;
+    for name in [
+        "24bit-96khz.wav",
+        "music.mp3",
+        "lossless.flac",
+        "song.aiff",
+        "song.aac",
+        "song.m4a",
+        "song.alac",
+        "song.ogg",
+        "song.opus",
+        "song.midi",
+        "project.flp",
+        "project.als",
+        "sample.unknown",
+        "noextension",
+        "empty",
+    ] {
+        let mut data=b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\0\x77\x01\0\0\x65\x04\0\x03\0\x18\0data\0\0\0\0".to_vec();
+        if name == "empty" {
+            data.clear();
+        } else {
+            data.extend((0..8192).map(|i| (i % 251) as u8));
+        }
+        let source = f.dir.path().join(name);
+        std::fs::write(&source, &data).unwrap();
+        f.s.share(vec![source.to_string_lossy().into_owned()])
+            .unwrap();
+        let shared = f.s.snapshot().unwrap().files[0].clone();
+        assert_eq!(shared.sha256, files::digest(&data));
+        let r = f
+            .client
+            .post(format!("{}/api/downloads", f.url))
+            .header("x-windrop", "1")
+            .header("cookie", &cookie)
+            .json(&json!({"fileId":shared.id}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let t: Transfer = r.json().await.unwrap();
+        let r = f
+            .client
+            .get(format!("{}/download/{}", f.url, t.id))
+            .header("cookie", &cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.headers()["x-content-sha256"], files::digest(&data));
+        assert_eq!(r.bytes().await.unwrap().as_ref(), data);
+        let r = f
+            .client
+            .post(format!("{}/api/downloads/{}/verify", f.url, t.id))
+            .header("x-windrop", "1")
+            .header("cookie", &cookie)
+            .json(&json!({"sha256":files::digest(&data)}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let incoming = f.offer(&cookie, name, data.len() as u64).await;
+        f.s.receive(&incoming, true).unwrap();
+        if !data.is_empty() {
+            assert_eq!(
+                f.block(&cookie, &incoming, 0, data.clone(), None)
+                    .await
+                    .status(),
+                StatusCode::OK
+            );
+        }
+        assert_eq!(
+            f.complete(&cookie, &incoming, &files::digest(&data))
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            std::fs::read(f.dir.path().join("received").join(name)).unwrap(),
+            data
+        );
+    }
+    assert!(f
+        .s
+        .snapshot()
+        .unwrap()
+        .history
+        .iter()
+        .all(|t| t.phase == "completed" && t.sha256.is_some()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verified_resume_corrupt_blocks_safe_retries_cancel_and_reject() {
+    let f = Fixture::new().await;
+    let (_, cookie) = f.approved().await;
+    let id = f.offer(&cookie, "resume.wav", 6).await;
+    assert_eq!(
+        f.block(&cookie, &id, 0, b"abc".to_vec(), None)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    f.s.receive(&id, true).unwrap();
+    assert_eq!(
+        f.block(
+            &cookie,
+            &id,
+            0,
+            b"abc".to_vec(),
+            Some(files::digest(b"wrong"))
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        f.block(&cookie, &id, 0, b"abc".to_vec(), None)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    // A lost acknowledgment must not append an already committed block twice.
+    assert_eq!(
+        f.block(&cookie, &id, 0, b"abc".to_vec(), None)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let status: Value = f
+        .client
+        .get(format!("{}/api/uploads/{id}", f.url))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["prefixSha256"], files::digest(b"abc"));
+    assert_eq!(status["transfer"]["done"], 3);
+    assert_eq!(
+        f.block(&cookie, &id, 3, b"def".to_vec(), None)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.complete(&cookie, &id, &files::digest(b"abcdef"))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.complete(&cookie, &id, &files::digest(b"abcdef"))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        std::fs::read(f.dir.path().join("received/resume.wav")).unwrap(),
+        b"abcdef"
+    );
+    let id = f.offer(&cookie, "bad.wav", 3).await;
+    f.s.receive(&id, true).unwrap();
+    f.block(&cookie, &id, 0, b"abc".to_vec(), None).await;
+    assert_eq!(
+        f.complete(&cookie, &id, &files::digest(b"different"))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let id = f.offer(&cookie, "cancel.mp3", 100).await;
+    f.s.receive(&id, true).unwrap();
+    f.block(&cookie, &id, 0, b"abc".to_vec(), None).await;
+    f.s.cancel(&id).unwrap();
+    assert!(!f.s.lock().uploads.contains_key(&id));
+    let id = f.offer(&cookie, "rejected", 3).await;
+    f.s.receive(&id, false).unwrap();
+    assert_eq!(
+        f.block(&cookie, &id, 0, b"abc".to_vec(), None)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        std::fs::read_dir(f.dir.path().join("received"))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_clobber_races_path_protection_and_session_ownership() {
+    let f = Fixture::new().await;
+    let (_, a) = f.approved().await;
+    let (_, b) = f.approved().await;
+    for name in ["../escaped", "C:\\escaped", "sub/file", "CON", "x:ads"] {
+        assert_eq!(
+            f.client
+                .post(format!("{}/api/uploads", f.url))
+                .header("x-windrop", "1")
+                .header("cookie", &a)
+                .json(&json!({"name":name,"size":3}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let first = f.offer(&a, "same.wav", 3).await;
+    let second = f.offer(&b, "same.wav", 3).await;
+    f.s.receive(&first, true).unwrap();
+    f.s.receive(&second, true).unwrap();
+    assert_eq!(
+        f.block(&b, &first, 0, b"bbb".to_vec(), None).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    f.block(&a, &first, 0, b"aaa".to_vec(), None).await;
+    f.block(&b, &second, 0, b"bbb".to_vec(), None).await;
+    assert_eq!(
+        f.complete(&a, &first, &files::digest(b"aaa"))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.complete(&b, &second, &files::digest(b"bbb"))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        std::fs::read(f.dir.path().join("received/same.wav")).unwrap(),
+        b"aaa"
+    );
+    let other = Fixture::new().await;
+    assert_eq!(
+        other
+            .client
+            .get(format!("{}/api/state", other.url))
+            .header("cookie", a)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let mut settings = f.s.snapshot().unwrap().settings;
+    settings.quota_bytes = 2;
+    assert!(f.s.configure(settings).is_err()); // no changing destinations mid-transfer
+    assert!(f.s.start("0.0.0.0".into(), 0, true).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bounded_streaming_disconnect_and_range_downloads() {
+    use tokio::io::AsyncWriteExt;
+    let f = Fixture::new().await;
+    let (_, cookie) = f.approved().await;
+    let n = 32 * 1024 * 1024;
+    let id = f.offer(&cookie, "stream.bin", n).await;
+    f.s.receive(&id, true).unwrap();
+    let chunk = vec![0x91; files::BLOCK_SIZE];
+    let mut hash = Sha256::default();
+    for offset in (0..n).step_by(files::BLOCK_SIZE) {
+        hash.update(&chunk);
+        assert_eq!(
+            f.block(&cookie, &id, offset, chunk.clone(), None)
+                .await
+                .status(),
+            StatusCode::OK
+        );
+    }
+    let hash = files::hex(&hash.finalize());
+    assert_eq!(
+        f.complete(&cookie, &id, &hash).await.status(),
+        StatusCode::OK
+    );
+    let path = f.dir.path().join("received/stream.bin");
+    assert_eq!(files::hash_file(&File::open(&path).unwrap()).unwrap(), hash);
+    f.s.share(vec![path.to_string_lossy().into_owned()])
+        .unwrap();
+    let source = f.s.snapshot().unwrap().files[0].clone();
+    let t: Transfer = f
+        .client
+        .post(format!("{}/api/downloads", f.url))
+        .header("x-windrop", "1")
+        .header("cookie", &cookie)
+        .json(&json!({"fileId":source.id}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let r = f
+        .client
+        .get(format!("{}/download/{}", f.url, t.id))
+        .header("cookie", &cookie)
+        .header("Range", "bytes=1048576-1052671")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(r.bytes().await.unwrap().as_ref(), vec![0x91; 4096]);
+    let r = f
+        .client
+        .get(format!("{}/download/{}", f.url, t.id))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap();
+    drop(r);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_ne!(f.s.lock().transfers[&t.id].info.phase, "completed");
+    let id = f.offer(&cookie, "cut.bin", 1024).await;
+    f.s.receive(&id, true).unwrap();
+    let addr = f.url.strip_prefix("http://").unwrap();
+    let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+    socket.write_all(format!("PUT /api/uploads/{id}/block?offset=0 HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\nX-WinDrop: 1\r\nX-Block-Sha256: {}\r\nContent-Length: 1024\r\n\r\nabc",files::digest(b"abc")).as_bytes()).await.unwrap();
+    drop(socket);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(f.s.lock().transfers[&id].info.done, 0);
+    f.s.cancel(&id).unwrap();
+    assert_eq!(
+        f.block(&cookie, &id, 0, vec![1; files::BLOCK_SIZE + 1], None)
+            .await
+            .status(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn https_works_with_explicit_trust_and_rejects_untrusted_certificate() {
+    let dir = tempfile::tempdir().unwrap();
+    let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    let cert_path = dir.path().join("cert.pem");
+    let key_path = dir.path().join("key.pem");
+    std::fs::write(&cert_path, cert.cert.pem()).unwrap();
+    std::fs::write(&key_path, cert.key_pair.serialize_pem()).unwrap();
+    let s = DirectTransport::new(dir.path().join("data"), dir.path().join("received"));
+    let mut settings = s.snapshot().unwrap().settings;
+    settings.tls_cert = Some(cert_path);
+    settings.tls_key = Some(key_path);
+    s.configure(settings).unwrap();
+    s.start("127.0.0.1".into(), 0, false).await.unwrap();
+    let url = s.lock().origin.clone();
+    assert!(Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(&url)
+        .send()
+        .await
+        .is_err());
+    let trusted = Client::builder()
+        .no_proxy()
+        .add_root_certificate(reqwest::Certificate::from_pem(cert.cert.pem().as_bytes()).unwrap())
+        .build()
+        .unwrap();
+    let r = trusted.get(url).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert!(r.text().await.unwrap().contains("WinDrop Direct"));
+    s.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_operation_rate_and_storage_limits_and_server_shutdown() {
+    let f = Fixture::new().await;
+    let mut cookie = String::new();
+    for _ in 0..8 {
+        let (_, c) = f.approved().await;
+        cookie = c;
+    }
+    f.s.rotate().unwrap();
+    let token = f.s.lock().pair_token.clone();
+    assert_eq!(
+        f.client
+            .post(format!("{}/api/pair", f.url))
+            .header("x-windrop", "1")
+            .json(&json!({"token":token,"name":"ninth"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    for index in 0..16 {
+        f.offer(&cookie, &format!("request-{index}.bin"), 1).await;
+    }
+    assert_eq!(
+        f.client
+            .post(format!("{}/api/uploads", f.url))
+            .header("x-windrop", "1")
+            .header("cookie", &cookie)
+            .json(&json!({"name":"seventeenth","size":1}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let quota = Fixture::new().await;
+    let (_, cookie) = quota.approved().await;
+    quota.s.lock().settings.quota_bytes = 10;
+    quota.offer(&cookie, "reserved.bin", 6).await;
+    assert_eq!(
+        quota
+            .client
+            .post(format!("{}/api/uploads", quota.url))
+            .header("x-windrop", "1")
+            .header("cookie", &cookie)
+            .json(&json!({"name":"over-quota.bin","size":5}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::INSUFFICIENT_STORAGE
+    );
+    quota.s.lock().settings.quota_bytes = 0;
+    // Large metadata requires no buffer allocation and has no Native 16-GiB cap.
+    let id = quota
+        .offer(&cookie, "twenty-gib.bin", 20 * 1024 * 1024 * 1024 + 17)
+        .await;
+    quota.s.receive(&id, false).unwrap();
+    let rate = Fixture::new().await;
+    for _ in 0..10 {
+        assert_eq!(
+            rate.client
+                .post(format!("{}/api/pair", rate.url))
+                .header("x-windrop", "1")
+                .json(&json!({"token":"0".repeat(64),"name":"invalid"}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        rate.client
+            .post(format!("{}/api/pair", rate.url))
+            .header("x-windrop", "1")
+            .json(&json!({"token":"0".repeat(64),"name":"invalid"}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let address = quota.url.strip_prefix("http://").unwrap().to_string();
+    quota.s.stop();
+    let mut closed = false;
+    for _ in 0..60 {
+        if tokio::net::TcpStream::connect(&address).await.is_err() {
+            closed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(closed, "Stopped server still accepts TCP connections");
+}

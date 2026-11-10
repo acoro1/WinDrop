@@ -20,12 +20,23 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 owly-awdl = { git = "https://github.com/t4t5/owly", rev = "6f2e8ea99aed0687558d78a1dd49154ab3a5fa76", features = ["driver"] }
 owly-airdrop = { git = "https://github.com/t4t5/owly", rev = "6f2e8ea99aed0687558d78a1dd49154ab3a5fa76", default-features = false, features = ["tokio"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "fs", "net", "io-util"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 crc32fast = "1"
+axum = "0.8"
+axum-server = { version = "0.7", default-features = false, features = ["tls-rustls-no-provider"] }
+sha2 = "0.10"
+getrandom = "0.3"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+if-addrs = "0.13"
+fs2 = "0.4"
+tempfile = "3"
+tokio-stream = "0.1"
+tokio-util = { version = "0.7", features = ["rt"] }
 
 [dev-dependencies]
-tempfile = "3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+rcgen = "0.13"
 
 [target.'cfg(windows)'.dependencies]
 libloading = "0.8"

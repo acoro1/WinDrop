@@ -1,10 +1,27 @@
 # WinDrop
 
-**WinDrop** es un proyecto independiente para construir compatibilidad con el AirDrop real de Apple en Windows 10/11, sin hardware externo. No está afiliado a Apple Inc.
+**WinDrop** transfiere archivos originales por la red local desde Windows 10/11.
+**Direct**, el modo principal, conecta navegadores mediante QR sin aplicaciones,
+nube ni AWDL. **Native** conserva la investigación del AirDrop original como modo
+experimental. No está afiliado a Apple Inc.
 
 ## Estado actual
 
-**Versión 0.5.0: aplicación compilable y motor de protocolo integrado; todavía NO es un cliente AirDrop operativo.**
+**Versión 0.5.0: Direct integrado; Native todavía no es un cliente AirDrop operativo.**
+
+Direct incluye emparejamiento temporal y aprobación en Windows, archivos en ambas
+direcciones, SHA-256, streaming, reanudación de subidas verificadas, cancelación,
+historial y vista previa de audio. No convierte ni filtra archivos por extensión.
+HTTPS requiere un certificado de confianza configurado explícitamente. La
+alternativa HTTP local funciona sin instalar certificados y requiere confirmar
+que se acepta un canal sin cifrado en una red de confianza. Consulta
+[uso, seguridad y límites de Direct](docs/DIRECT.md).
+
+La compatibilidad web se ha diseñado para navegadores modernos; una prueba con
+Edge no demuestra validación física de Safari/iPhone. El procedimiento posterior
+está en [IPHONE-TEST.md](docs/IPHONE-TEST.md).
+
+El resto de esta sección describe el transporte **Native** conservado:
 
 Incluye captura pasiva Npcap con cancelación y lecturas no bloqueantes, análisis
 802.11/Radiotap/AWDL, peers observados y anuncios mDNS `_airdrop._tcp`, consultas

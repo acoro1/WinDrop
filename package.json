@@ -4,6 +4,9 @@
   "version": "0.5.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/build-direct.mjs",
+    "preweb:build": "node scripts/build-direct.mjs",
+    "test:direct": "node scripts/direct-integration.mjs",
     "dev": "tauri dev",
     "build": "tauri build",
     "check": "tsc --noEmit",
@@ -11,11 +14,14 @@
     "web:build": "tsc --noEmit && vite build"
   },
   "dependencies": {
+    "@noble/hashes": "^2.4.0",
     "@tauri-apps/api": "^2.0.0",
     "@tauri-apps/plugin-dialog": "^2.0.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0",
     "typescript": "^5.5.0",
     "vite": "^6.0.0"
   }

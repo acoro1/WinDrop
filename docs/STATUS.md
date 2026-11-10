@@ -1,5 +1,40 @@
 # Estado verificable de WinDrop
 
+## Direct integrado sobre 0.5.0
+
+Direct es la vista predeterminada y funciona independientemente del bloqueo de
+radio Native. Implementa servidor Rust HTTP/HTTPS, QR temporal de un uso,
+confirmación de dispositivos/recepciones en Windows, cookies de sesión acotadas,
+streaming binario sin filtros, SHA-256 por bloque y de disco, reanudación de
+subidas por prefijo verificado, descargas Range, vista previa de audio,
+cancelación/revocación, historial persistente y carpeta/cuota configurables.
+
+HTTPS no presupone confianza de Safari en certificados propios: requiere
+configuración explícita. La alternativa HTTP muestra y exige aceptar su falta
+de cifrado. [Detalles y límites verificables](DIRECT.md).
+
+Validación Rust ampliada: 33 pruebas correctas, incluidos sockets HTTP/TLS y disco
+reales; TypeScript/Vite y Clippy correctos. La integración entre el cliente Node y
+el proceso Tauri pasó: QR visible decodificado, transferencias de 2.147.483.665
+bytes en cada sentido y SHA-256. Edge en viewport móvil completó descarga a
+disco, subida desde su selector y verificación del archivo guardado. También se
+probó la dirección LAN de este mismo PC y decodificación de un MP3 de silencio
+generado para pruebas; esto no equivale a conectar otro equipo por el aire.
+Las pruebas del ejecutor Native siguen
+siendo simuladas; las de Direct no dependen de ese ejecutor. No se ha probado un
+iPhone físico ni Windows 10 en esta máquina.
+
+La revisión final comprueba además límites de dispositivos/operaciones, cuota,
+rate limiting, reutilización exacta de la invitación consumida y cierre efectivo
+del socket al detener. Direct queda detenido tras las pruebas; la aplicación
+permanece abierta desde `npm run dev`, con Wi-Fi preferida y destino inicial
+Descargas/WinDrop. Los archivos grandes generados para probar se han eliminado.
+
+## Evidencia previa de Native (9–10 de noviembre de 2026)
+
+Investigación física posterior sobre `1311ccc`: [WINDOWS-AWDL.md](WINDOWS-AWDL.md),
+10-11-2026, incluye solicitud monitor real fallida y límites documentados de TX.
+
 Auditoría y pruebas locales: 9 de noviembre de 2026. **El objetivo de transferir
 por AirDrop con dispositivos Apple sigue pendiente.** No se ha verificado ninguna
 transferencia inalámbrica Windows–Apple. No se modifican firmware, controladores,

@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { mountLinkTest } from './link-test';
+import { mountDirect } from './direct';
 import type { Observations, PcapInterface, CaptureReport as PcapCapture } from './protocol-types';
 
 type Adapter = { name: string; description: string; status: string; driverVersion: string; npcapModes?: string[]; npcapMonitorAdvertised?: boolean; npcapProbeError?: string | null };
@@ -25,10 +26,33 @@ root.innerHTML = `
  <section class="panel diagnostics"><h2>Recepción y transferencias</h2><p class="sub">La aplicación todavía no escucha solicitudes AirDrop ni anuncia este equipo. El motor TLS y de archivos necesita un enlace AWDL IPv6 operativo para conectar con dispositivos Apple.</p><div class="empty compact">No hay transferencias realizadas.</div></section>
  <footer>WinDrop es un proyecto independiente y no está afiliado a Apple Inc. AirDrop es una marca de Apple.</footer></main></div>`;
 const el = (id: string) => document.getElementById(id)!;
+const main = document.querySelector('main')!;
+const nativeMode = document.createElement('div'); nativeMode.id = 'native-mode'; nativeMode.hidden = true;
+for (const child of Array.from(main.children)) {
+  if (child.tagName !== 'HEADER' && child.tagName !== 'FOOTER') nativeMode.append(child);
+}
+const directMode = document.createElement('div'); directMode.id = 'direct-mode';
+main.querySelector('footer')!.before(directMode, nativeMode);
+document.querySelector('header .sub')!.textContent = 'Archivos originales por red local. WinDrop Native conserva AirDrop/AWDL como modo experimental.';
+const directNavigation = document.createElement('a'); directNavigation.className = 'navitem selected'; directNavigation.href = '#direct-mode'; directNavigation.textContent = '↗   WinDrop Direct';
+const nativeNavigation = document.createElement('a'); nativeNavigation.className = 'navitem'; nativeNavigation.href = '#native-mode'; nativeNavigation.textContent = '⌁   Native · experimental';
+document.querySelector('.sidebar .navitem')!.before(directNavigation, nativeNavigation);
+function switchMode(native: boolean) {
+  directMode.hidden = native; nativeMode.hidden = !native; el('state').hidden = !native;
+  directNavigation.classList.toggle('selected', !native); nativeNavigation.classList.toggle('selected', native);
+  document.querySelectorAll<HTMLElement>('.native-navigation').forEach(item => { item.hidden = !native; });
+}
+directNavigation.onclick = () => switchMode(false); nativeNavigation.onclick = () => switchMode(true);
+for (const item of document.querySelectorAll<HTMLAnchorElement>('.sidebar a')) {
+  if (item !== directNavigation && item !== nativeNavigation) { item.classList.remove('selected'); item.classList.add('native-navigation'); item.addEventListener('click', () => switchMode(true)); }
+}
+switchMode(false);
+mountDirect(directMode, () => !directMode.hidden);
 const testContainer = document.createElement('section'); testContainer.id = 'link-test'; testContainer.className = 'panel diagnostics';
 el('diagnostics').before(testContainer);
 const linkTest = mountLinkTest(testContainer, capture => renderPeers(capture));
-const testNavigation = document.createElement('a'); testNavigation.className = 'navitem'; testNavigation.href = '#link-test'; testNavigation.textContent = '⌁   Prueba con iPhone';
+const testNavigation = document.createElement('a'); testNavigation.className = 'navitem native-navigation'; testNavigation.hidden = nativeMode.hidden; testNavigation.href = '#link-test'; testNavigation.textContent = '⌁   Prueba con iPhone';
+testNavigation.addEventListener('click', () => switchMode(true));
 document.querySelector('.sidebar-foot')!.before(testNavigation);
 function message(msg: string) { el('notice').textContent = msg; }
 async function loadStatus() {
@@ -68,6 +92,7 @@ el('choose').addEventListener('click', async () => {
   } catch (e) { message(`No se pudieron seleccionar archivos: ${String(e)}`); }
 });
 getCurrentWebviewWindow().onDragDropEvent(event => {
+  if (nativeMode.hidden) return;
   el('choose').classList.toggle('dragging', event.payload.type === 'over' || event.payload.type === 'enter');
   if (event.payload.type === 'drop') void selectFiles(event.payload.paths);
 }).then(unlisten => window.addEventListener('beforeunload', unlisten, { once: true }))

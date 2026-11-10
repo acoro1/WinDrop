@@ -12,6 +12,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: npm ci
+      - run: node scripts/build-direct.mjs --check
       - run: npm run web:build
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml

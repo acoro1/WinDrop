@@ -1,5 +1,35 @@
 # Prueba posterior con iPhone desde VS Code
 
+## WinDrop Direct: transferencia por navegador
+
+Esta es una prueba pendiente en un iPhone físico; Edge con viewport móvil no
+valida Safari. No requiere activar AirDrop ni instalar una app en el iPhone.
+
+1. Mantener una sola sesión `npm run dev`. Conectar PC/iPhone a la misma LAN
+   privada sin aislamiento entre clientes. Elegir en Direct la IP Wi-Fi real.
+2. Elegir carpeta de recepción. Configurar HTTPS con nombre/IP y certificado de
+   confianza, o confirmar HTTP sin cifrado solo en una red privada de confianza.
+   No saltarse advertencias TLS. Una CA propia requiere instalación y confianza
+   manual explícitas en iOS; [detalles](DIRECT.md).
+3. Iniciar Direct, escanear QR con Cámara y abrir Safari. Solicitar conexión,
+   comparar los seis dígitos con Windows y aprobar allí.
+4. Seleccionar/arrastrar en Windows un WAV 24 bits/96 kHz, MP3, un formato no
+   reproducible por Safari, un proyecto FLP/ALS y un binario sin extensión.
+5. En Safari, Preparar descarga y Descargar original. Guardar en Archivos.
+   Seleccionar cada archivo guardado en Verificar para confirmar SHA-256. No
+   interpretar «bytes enviados» como verificación del archivo guardado.
+6. Enviar de vuelta desde el selector Archivos de Safari. Windows debe notificar
+   la solicitud y pedir aceptación. Verificar SHA-256 y bytes en el destino,
+   nombre/extensión y ausencia de sobrescritura. Fotos puede ofrecer una
+   representación exportada por iOS; usar Archivos para probar originales.
+7. Probar vista previa opcional, múltiples archivos y un archivo de varios GiB;
+   pausar/reanudar subida, cortar/reponer Wi-Fi, rechazar, cancelar y revocar.
+   Confirmar que no queda entrega parcial y que el prefijo se verifica al reanudar.
+8. Detener Direct y comprobar que el móvil ya no accede. Native debe permanecer
+   independiente y sin anunciar compatibilidad AWDL no demostrada.
+
+## WinDrop Native: investigación AWDL
+
 Mantén una sola sesión de `npm run dev` en el terminal del proyecto. Si ya está
 abierta, reutilízala; los cambios se recargan automáticamente. No hace falta
 instalar ni desinstalar WinDrop. Este procedimiento no cambia modos, canales,

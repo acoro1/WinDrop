@@ -1,9 +1,12 @@
 pub mod airdrop;
 pub mod awdl;
 pub mod awdl_runtime;
+pub mod direct;
 pub mod discovery;
+pub mod files;
 pub mod npcap;
 pub mod radio;
+pub mod transport;
 pub mod wlan;
 use serde::Serialize;
 use std::sync::{
@@ -13,6 +16,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 #[cfg(windows)]
 use std::{os::windows::process::CommandExt, process::Command};
+use transport::TransferTransport;
 
 #[derive(Default)]
 struct AppState {
@@ -63,10 +67,11 @@ pub struct RadioStatus {
 
 #[tauri::command]
 fn app_status() -> RadioStatus {
+    let native = transport::NativeAwdlTransport.capabilities();
     // Deliberately truthful: a native AWDL TX/RX backend has not been demonstrated.
     RadioStatus {
         backend: "Npcap pasivo + núcleo AWDL Owly 0.4.2".into(),
-        ready: false,
+        ready: native.available,
         explanation: "Núcleos AWDL/AirDrop integrados. El backend actual no implementa TX AWDL ni una interfaz IPv6 AWDL: no hay transporte operativo. La comprobación pasiva permite registrar actividad real sin concluir compatibilidad por ausencia de dispositivos.".into(),
     }
 }
@@ -355,7 +360,25 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            use tauri::Manager;
+            let data = app.path().app_data_dir()?;
+            let destination = app.path().download_dir()?.join("WinDrop");
+            app.manage(direct::DirectTransport::new(data, destination));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            direct::commands::direct_status,
+            direct::commands::direct_interfaces,
+            direct::commands::direct_start,
+            direct::commands::direct_stop,
+            direct::commands::direct_rotate,
+            direct::commands::direct_decide_pair,
+            direct::commands::direct_revoke,
+            direct::commands::direct_share,
+            direct::commands::direct_receive,
+            direct::commands::direct_cancel,
+            direct::commands::direct_configure,
             app_status,
             wifi_adapters,
             radio_diagnostics,
@@ -374,6 +397,7 @@ pub fn run() {
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
                 use tauri::Manager;
                 let state = window.state::<AppState>();
+                window.state::<direct::DirectTransport>().stop();
                 let _ = state.discovery.stop();
                 if let Ok(active) = state.capture.lock() {
                     if let Some(flag) = active.as_ref() {

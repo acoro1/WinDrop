@@ -1,4 +1,14 @@
-//! Read-only Npcap inspection and bounded passive capture. Never changes WLAN modes.
+//! Npcap inspection and bounded capture. Monitor RX is opt-in from the CLI;
+//! the application's existing capture path never changes WLAN modes.
+fn require_monitor_link(link: i32) -> Result<(), String> {
+    if matches!(link, 105 | 127) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Monitor solicitado pero Npcap devolvió DLT {link}; no hay RX 802.11 utilizable"
+        ))
+    }
+}
 #[cfg(windows)]
 mod windows {
     use crate::{
@@ -155,6 +165,26 @@ mod windows {
         cancel: &AtomicBool,
         update: &mut dyn FnMut(&CaptureReport),
     ) -> Result<CaptureReport, String> {
+        capture_mode(name, duration, cancel, update, false)
+    }
+    /// Explicit monitor request, owned by libpcap until pcap_close. May interrupt
+    /// the adapter's association. Does not inject frames or select a channel.
+    pub fn capture_monitor(name: String, cancel: &AtomicBool) -> Result<CaptureReport, String> {
+        let annotate = |report: &mut CaptureReport| {
+            report.observations[0] =
+                "RX monitor solicitado; no selecciona canal ni transmite AWDL".into();
+        };
+        let mut report = capture_mode(name, Duration::from_secs(5), cancel, &mut |_| {}, true)?;
+        annotate(&mut report);
+        Ok(report)
+    }
+    fn capture_mode(
+        name: String,
+        duration: Duration,
+        cancel: &AtomicBool,
+        update: &mut dyn FnMut(&CaptureReport),
+        monitor: bool,
+    ) -> Result<CaptureReport, String> {
         if !name.starts_with(r"\Device\NPF_") {
             return Err("Selecciona una interfaz enumerada por Npcap".into());
         }
@@ -198,6 +228,19 @@ mod windows {
                     ));
                 }
             }
+            if monitor {
+                // Request even when can_set_rfmon reports false: activation's
+                // actual error distinguishes rejection from an advertised mode.
+                type SetRfmon = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
+                let set: Symbol<SetRfmon> = sym(&library, b"pcap_set_rfmon\0")?;
+                let rc = set(handle, 1);
+                if rc != 0 {
+                    return Err(format!(
+                        "pcap_set_rfmon(1) falló ({rc}): {}",
+                        strptr(geterr(handle))
+                    ));
+                }
+            }
             let rc = activate(handle);
             if rc < 0 {
                 return Err(format!(
@@ -214,6 +257,9 @@ mod windows {
             let dl = link(handle);
             if dl < 0 {
                 return Err(strptr(geterr(handle)));
+            }
+            if monitor {
+                super::require_monitor_link(dl)?;
             }
             struct Session {
                 handle: *mut c_void,
@@ -267,7 +313,14 @@ mod windows {
     }
 }
 #[cfg(windows)]
-pub use windows::{capture_live, capture_passive, interfaces};
+pub use windows::{capture_live, capture_monitor, capture_passive, interfaces};
+#[cfg(not(windows))]
+pub fn capture_monitor(
+    _: String,
+    _: &std::sync::atomic::AtomicBool,
+) -> Result<crate::radio::CaptureReport, String> {
+    Err("Npcap requiere Windows".into())
+}
 #[cfg(not(windows))]
 pub fn interfaces() -> Result<Vec<serde_json::Value>, String> {
     Err("Npcap requiere Windows".into())
@@ -287,4 +340,23 @@ pub fn capture_live(
     _: &mut dyn FnMut(&crate::radio::CaptureReport),
 ) -> Result<crate::radio::CaptureReport, String> {
     Err("Npcap requiere Windows".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monitor_request_must_never_fall_back_to_ethernet_or_unknown_links() {
+        for link in [0, 1, 101, 999] {
+            assert!(require_monitor_link(link).is_err());
+        }
+        for link in [105, 127] {
+            assert!(require_monitor_link(link).is_ok());
+            let caps = crate::awdl_runtime::BackendCapabilities::passive_npcap(link);
+            assert!(!caps.raw_80211_tx);
+            assert!(!caps.ipv6_port);
+            assert!(caps.fixed_channel.is_none());
+        }
+    }
 }
