@@ -15,13 +15,15 @@ que haya radio operativa; sus motores y pruebas existentes se conservan.
 ## Uso
 
 1. Ejecutar una sola instancia de `npm run dev`. Direct aparece por defecto.
-2. Elegir la IP de la Wi-Fi/Ethernet privada y el puerto (0 asigna uno libre).
+2. En Ajustes → Conexión y opciones avanzadas, elegir la IP de la Wi-Fi/Ethernet
+   privada y el puerto (29876 por defecto; 0 asigna uno libre).
    No elegir loopback para conectar un teléfono ni una interfaz de VirtualBox.
    Si hay varias IP, ahora es obligatorio elegir una: Direct no supone que el
    primer adaptador privado sea el de la LAN. La dirección y puerto efectivos
    aparecen tras iniciar, incluso cuando se solicita un puerto libre con 0.
 3. Configurar HTTPS, o confirmar expresamente HTTP en una red de confianza.
-   Iniciar Direct y escanear el QR. PC y teléfono deben poder comunicarse en la
+   Pulsar Activar conexión y escanear el QR. HTTP requiere confirmar el aviso
+   completo en su diálogo. PC y teléfono deben poder comunicarse en la
    misma subred; el aislamiento de clientes de algunos routers impide hacerlo.
 4. Introducir el nombre en el navegador y solicitar conexión. Comparar los seis
    dígitos en ambas pantallas y aprobar en Windows. El nombre no prueba identidad.
@@ -313,3 +315,77 @@ Remove-NetFirewallRule -Name 'WinDrop.Direct.Dev.TCP.29876'
 
 La retirada no se ejecutó. La aplicación permanece abierta y la URL de prueba es
 `http://192.168.1.130:29876/`; para emparejar se necesita el QR/invitación vigente.
+
+## Interfaz y recepción sin reinicio
+
+La revisión de UI conserva el protocolo Direct que el usuario confirmó físicamente
+con iPhone en ambas direcciones. La pantalla principal contiene Conectar, Enviar
+y Recibir; solo muestra actividad cuando hay operaciones pendientes o un resultado
+recién finalizado. Historial y Ajustes son diálogos cerrados inicialmente, con foco
+modal y cierre mediante Escape. Native/AWDL permanece en su vista experimental.
+
+Claro, Oscuro y Automático comparten estilos neutros entre escritorio y navegador.
+La preferencia se guarda localmente por origen; Automático responde a cambios del
+sistema. Si Safari bloquea el almacenamiento, el tema funciona durante la sesión.
+No hay fuentes CDN, librerías visuales nuevas ni recursos externos. Los controles
+tienen foco visible y las animaciones respetan reducción de movimiento.
+
+Cambiar carpeta abre el selector nativo y guarda el cambio con confirmación visual.
+No reinicia Direct ni revoca dispositivos. Cada recepción fija su archivo de destino
+al aceptarse en Windows, en el mismo directorio que su temporal. Cambiar la carpeta
+durante escritura, pausa o verificación no modifica ese destino; las siguientes
+aceptaciones usan la nueva carpeta. Se mantienen `persist_noclobber`, validación
+de nombres y SHA-256 del archivo real. No se sobrescriben archivos existentes.
+
+`direct-receipts.json` conserva dispositivo y carpeta para el historial, separado
+del registro común de Native. Solo la interfaz Tauri accede a esos metadatos;
+no se sirven rutas locales al navegador. Abrir carpeta de una recepción finalizada
+usa su carpeta histórica, aunque la configuración actual sea otra. Los registros
+antiguos sin esos metadatos siguen visibles, sin inventar dispositivos ni destinos.
+
+Los toasts anuncian una sola vez el resultado de cada transferencia observada;
+no reproducen todo el historial al abrir. Una operación completada sale de actividad
+tras un intervalo breve y permanece en Historial. Una descarga pendiente de comprobar
+en el navegador continúa como «Enviado · falta verificar», sin presentarse como
+completada ni animarse indefinidamente. La verificación real nunca se oculta.
+
+La información HTTP sigue disponible junto al estado y en su diálogo; activar HTTP
+requiere consentimiento explícito y no lo presenta como cifrado. En desarrollo los
+avisos son internos: las notificaciones nativas de Windows tienen limitaciones para
+aplicaciones no instaladas según la [documentación de Tauri](https://v2.tauri.app/plugin/notification/).
+No se instaló ni registró una aplicación para sortear esta limitación.
+
+Pruebas de esta revisión: `npm run test:ui` (estados, aviso único, tema y QR),
+`npm run test:ui:integration` (WebView2, historial oculto, temas y persistencia,
+carpeta durante transferencia real, toast único y caducidad real de 120 segundos),
+además de las pruebas existentes Rust y Direct. Las capturas y resultados se
+guardan en `artifacts/ui-integration/`, ignorado por Git. La nueva apariencia móvil
+se inspecciona en Chromium; una nueva comprobación visual en Safari físico sigue
+siendo distinta de la confirmación previa del transporte por parte del usuario.
+
+Resultado final de esta revisión: **37 pruebas Rust y 5 pruebas de UI superadas**;
+Clippy sin advertencias, formato, TypeScript, Vite y bundle Direct correctos.
+WebView2 pasó las comprobaciones de tema persistente/automático, consentimiento
+HTTP, Escape, historial contraído, resoluciones 760×570 y 1280×800, Native,
+cambio de carpeta con recepción activa, aviso único y QR realmente caducado.
+Las apariencias de escritorio clara/oscura, ajustes, historial y avisos fueron
+inspeccionadas en capturas reales; también las dos apariencias móviles a 390×844.
+
+La integración de navegador pasó selección simultánea de WAV y MP3, aceptación
+del WAV, rechazo del MP3, descarga guardada y verificada, cancelación sin quedarse
+en Pausada, decodificación MP3 y ausencia de desbordamiento o excepciones JS.
+Los avisos se limitan al más reciente en pantallas compactas. Se verificó además
+que Abrir carpeta usa el Explorador real y el destino histórico correcto después
+de cambiar la carpeta actual; solo se cerró la ventana de esa prueba.
+
+La regresión grande también pasó: **2.147.483.665 bytes en ambas direcciones**,
+con SHA-256 y relectura del archivo recibido, sin acumularlo entero en memoria.
+Cambiar la carpeta persiste primero un único JSON de configuración de forma
+atómica; una prueba de error de escritura confirma que la memoria y la
+configuración anterior no se sustituyen en caso de fallo.
+
+La IP y puerto finales se conservan en `192.168.1.130:29876`. No se modificaron
+reglas del firewall, controladores ni opciones del router durante este rediseño.
+Tras las pruebas se deja una sola sesión `npm run dev` abierta, con los paneles
+cerrados y la conexión preparada en esa IP/puerto. Direct queda detenido hasta
+pulsar Activar conexión y confirmar el aviso HTTP en la propia ventana.

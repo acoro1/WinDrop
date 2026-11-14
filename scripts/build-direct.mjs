@@ -7,3 +7,11 @@ if(previous!==generated){
   if(process.argv.includes('--check'))throw new Error('Regenerate the Direct browser client with node scripts/build-direct.mjs');
   await writeFile('src-tauri/web/client.js',generated);
 }
+const template=await readFile('web-direct/index.html','utf8');
+const css=await readFile('shared/theme.css','utf8');
+const html=template.replace('/* THEME_CSS */',css);
+const previousHtml=await readFile('src-tauri/web/index.html','utf8').catch(()=>null);
+if(previousHtml!==html){
+  if(process.argv.includes('--check'))throw new Error('Regenerate the Direct HTML with node scripts/build-direct.mjs');
+  await writeFile('src-tauri/web/index.html',html);
+}

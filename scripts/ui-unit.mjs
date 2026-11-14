@@ -1,0 +1,38 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+const compiled=await build({entryPoints:['shared/ui.ts'],bundle:true,write:false,format:'esm',platform:'node'});
+const {presentation,TransferTracker,readTheme,saveTheme,themeKey,invitationState,formatBytes}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
+const file=(phase,id='one')=>({id,phase,name:'audio.wav',direction:'incoming',done:50,size:100});
+test('Los archivos pequeños no se presentan como cero KB',()=>{assert.equal(formatBytes(37),'37 B');assert.equal(formatBytes(0),'0 B');assert.equal(formatBytes(1024),'1 KiB');assert.equal(formatBytes(2*1024**3),'2 GiB');});
+test('Los estados pendientes no se presentan como completados',()=>{
+  for(const phase of ['pending','ready','sending','receiving','verifying','interrupted','partial','accepted','awaiting_verification'])assert.equal(presentation(file(phase)).terminal,false,phase);
+  for(const phase of ['completed','cancelled','rejected','expired','failed']){assert.equal(presentation(file(phase)).terminal,true);assert.equal(presentation(file(phase)).busy,false);}
+  assert.equal(presentation({...file('completed'),size:0,done:0}).percent,100);
+  assert.equal(presentation(file('awaiting_verification')).busy,false);
+  assert.equal(presentation(file('verifying')).busy,true);
+});
+test('Una notificación por transferencia, sin repetir el historial al abrir',()=>{
+  const tracker=new TransferTracker();assert.deepEqual(tracker.update([file('completed','old')]),[]);
+  assert.deepEqual(tracker.update([file('receiving')]),[]);
+  assert.deepEqual(tracker.update([file('verifying')]),[]);
+  assert.equal(tracker.update([file('completed'),file('completed')]).length,1);
+  assert.equal(tracker.update([file('completed')]).length,0);
+  assert.equal(tracker.update([file('cancelled','two')]).length,1);
+  assert.equal(tracker.update([file('cancelled','two')]).length,0);
+  assert.equal(tracker.update([file('completed','fast')]).length,1);
+});
+test('Tema persistente, automático y tolerancia a almacenamiento bloqueado',()=>{
+  const values=new Map();const storage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v)};
+  assert.equal(readTheme(storage),'system');
+  for(const theme of ['dark','light','system']){saveTheme(storage,theme);assert.equal(readTheme(storage),theme);}
+  values.set(themeKey,'unknown');assert.equal(readTheme(storage),'system');
+  assert.equal(readTheme({getItem(){throw Error('denied')}}),'system');
+  assert.doesNotThrow(()=>saveTheme({setItem(){throw Error('denied')}},'dark'));
+});
+test('Una invitación caducada o consumida no permanece válida',()=>{
+  assert.equal(invitationState(true,'http://lan/#token',200,199).valid,true);
+  const expired=invitationState(true,'http://lan/#token',200,200);assert.equal(expired.valid,false);assert.equal(expired.seconds,0);
+  assert.equal(invitationState(true,null,200,199).valid,false);
+  assert.equal(invitationState(false,'http://lan/#token',200,199).valid,false);
+});

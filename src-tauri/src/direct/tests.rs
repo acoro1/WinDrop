@@ -108,6 +108,124 @@ impl Drop for Fixture {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn destination_configuration_failure_does_not_change_memory_or_persisted_settings() {
+    let f = Fixture::new().await;
+    let first = f.dir.path().join("first");
+    f.s.set_destination(first.clone()).unwrap();
+    let settings_file = f.dir.path().join("data/direct-settings.json");
+    let backup = f.dir.path().join("data/settings-backup.json");
+    let saved = std::fs::read(&settings_file).unwrap();
+    std::fs::rename(&settings_file, &backup).unwrap();
+    std::fs::create_dir(&settings_file).unwrap();
+    std::fs::write(settings_file.join("blocker"), b"keep").unwrap();
+    assert!(f.s.set_destination(f.dir.path().join("second")).is_err());
+    assert_eq!(
+        f.s.snapshot().unwrap().settings.destination,
+        first.canonicalize().unwrap()
+    );
+    assert_eq!(std::fs::read(&backup).unwrap(), saved);
+    std::fs::remove_file(settings_file.join("blocker")).unwrap();
+    std::fs::remove_dir(&settings_file).unwrap();
+    std::fs::rename(backup, settings_file).unwrap();
+    let restored = DirectTransport::new(f.dir.path().join("data"), f.dir.path().join("fallback"));
+    assert_eq!(
+        restored.snapshot().unwrap().settings.destination,
+        first.canonicalize().unwrap()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn destination_change_pins_active_uploads_preserves_sessions_and_persists_history() {
+    let f = Fixture::new().await;
+    let (_, cookie) = f.approved().await;
+    let bytes = b"original audio bytes";
+    let id = f.offer(&cookie, "original.wav", bytes.len() as u64).await;
+    f.s.receive(&id, true).unwrap();
+    assert_eq!(
+        f.block(&cookie, &id, 0, bytes[..5].to_vec(), None)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let next = f.dir.path().join("next-folder");
+    f.s.set_destination(next.clone()).unwrap();
+    assert!(f.s.snapshot().unwrap().running);
+    assert_eq!(
+        f.s.snapshot().unwrap().origin.as_deref(),
+        Some(f.url.as_str())
+    );
+    assert!(f
+        .s
+        .set_destination(PathBuf::from("relative-folder"))
+        .is_err());
+    assert_eq!(
+        f.block(&cookie, &id, 5, bytes[5..].to_vec(), None)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.complete(&cookie, &id, &files::digest(bytes))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        std::fs::read(f.dir.path().join("received/original.wav")).unwrap(),
+        bytes
+    );
+    assert!(!next.join("original.wav").exists());
+    assert_eq!(
+        f.s.folder(Some(&id)).unwrap(),
+        f.dir.path().join("received")
+    );
+    let second = f.offer(&cookie, "original.wav", bytes.len() as u64).await;
+    f.s.receive(&second, true).unwrap();
+    assert_eq!(
+        f.block(&cookie, &second, 0, bytes.to_vec(), None)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.complete(&cookie, &second, &files::digest(bytes))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(std::fs::read(next.join("original.wav")).unwrap(), bytes);
+    let collision = f.offer(&cookie, "original.wav", 1).await;
+    assert!(f.s.receive(&collision, true).is_err());
+    f.s.receive(&collision, false).unwrap();
+    assert!(f.s.folder(Some(&collision)).is_err());
+    let restored = DirectTransport::new(f.dir.path().join("data"), f.dir.path().join("fallback"));
+    assert_eq!(
+        restored.snapshot().unwrap().settings.destination,
+        next.canonicalize().unwrap()
+    );
+    assert_eq!(
+        restored.folder(Some(&id)).unwrap(),
+        f.dir.path().join("received")
+    );
+    assert_eq!(
+        restored.snapshot().unwrap().receipts[&id].peer_name,
+        "Browser test"
+    );
+    let remote: Value = f
+        .client
+        .get(format!("{}/api/state", f.url))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(remote.get("receipts").is_none());
+    assert!(!remote.to_string().contains("next-folder"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_uses_bound_ip_despite_saved_tls_hostname_and_reports_requests() {
     let dir = tempfile::tempdir().unwrap();
     let s = DirectTransport::new(dir.path().join("data"), dir.path().join("received"));
@@ -316,7 +434,12 @@ async fn pairing_confirmation_auth_expiration_revocation_and_origin_isolation() 
     f.s.expire();
     assert!(f.s.lock().devices.is_empty());
     let (peer, cookie) = f.approved().await;
+    let revoked_offer = f.offer(&cookie, "revoked.wav", 1).await;
     f.s.revoke(&peer).unwrap();
+    assert_eq!(
+        f.s.snapshot().unwrap().receipts[&revoked_offer].peer_name,
+        "Browser test"
+    );
     assert_eq!(
         f.client
             .get(format!("{}/api/state", f.url))

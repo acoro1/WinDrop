@@ -18,7 +18,7 @@ async function connect(port,match){
   await call('Runtime.enable');await call('Page.enable');
   return {call,evaluate,errors,close:()=>socket.close(),invoke:(name,args={})=>evaluate(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(name)},${JSON.stringify(args)})`)};
 }
-const desktop=await connect(9223,p=>p.type==='page'&&p.url==='http://localhost:1420/');
+const desktop=await connect(9223,p=>p.type==='page'&&p.url.startsWith('http://localhost:1420/'));
 const folder=resolve('artifacts/direct-integration');await mkdir(folder,{recursive:true});
 const received=join(folder,`received-${Date.now()}`);await mkdir(received,{recursive:true});
 let originalSettings;let browser;let started=false;
@@ -78,7 +78,7 @@ try{
   }
   if(process.argv.includes('--browser')){
     await desktop.invoke('direct_rotate');state=await desktop.invoke('direct_status');
-    browser=await connect(Number(process.env.WINDROP_BROWSER_CDP_PORT||9224),p=>p.type==='page'&&p.url!=='http://localhost:1420/');await browser.call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    browser=await connect(Number(process.env.WINDROP_BROWSER_CDP_PORT||9224),p=>p.type==='page'&&!p.url.startsWith('http://localhost:1420/'));await browser.call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
     const downloads=join(folder,`downloads-${Date.now()}`);await mkdir(downloads,{recursive:true});await browser.call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
     await browser.call('Page.navigate',{url:state.url});await until(()=>browser.evaluate(`document.readyState==='complete'&&!!document.getElementById('connect')`));
     await browser.evaluate(`document.getElementById('device-name').value='Edge mobile viewport';document.getElementById('connect').click()`);
@@ -88,8 +88,10 @@ try{
     await browser.evaluate(`${wavRow}.querySelector('button').click()`);await until(()=>browser.evaluate(`!!${wavRow}.querySelector('a.download')`));
     await browser.evaluate(`${wavRow}.querySelector('a.download').click()`);
     const saved=join(downloads,'original-24bit-96khz.wav');await until(async()=>{try{return (await stat(saved)).size===bytes.length;}catch{return false;}});assert.deepEqual(await readFile(saved),bytes);
-    const document=await browser.call('DOM.getDocument');const uploadInput=await browser.call('DOM.querySelector',{nodeId:document.root.nodeId,selector:'#uploads'});await browser.call('DOM.setFileInputFiles',{nodeId:uploadInput.nodeId,files:[source]});await browser.evaluate(`document.getElementById('send').click()`);
-    const offer=await until(async()=>{const s=await desktop.invoke('direct_status');return s.transfers.find(t=>t.peerId===phone.id&&t.direction==='incoming'&&t.phase==='pending');});
+    const document=await browser.call('DOM.getDocument');const uploadInput=await browser.call('DOM.querySelector',{nodeId:document.root.nodeId,selector:'#uploads'});await browser.call('DOM.setFileInputFiles',{nodeId:uploadInput.nodeId,files:[source,mp3source]});await browser.evaluate(`document.getElementById('send').click()`);
+    const offer=await until(async()=>{const s=await desktop.invoke('direct_status');return s.transfers.find(t=>t.peerId===phone.id&&t.name==='original-24bit-96khz.wav'&&t.direction==='incoming'&&t.phase==='pending');});
+    const rejected=await until(async()=>{const s=await desktop.invoke('direct_status');return s.transfers.find(t=>t.peerId===phone.id&&t.name==='generated-silence.mp3'&&t.direction==='incoming'&&t.phase==='pending');});
+    await desktop.invoke('direct_receive',{id:rejected.id,accept:false});
     await desktop.invoke('direct_receive',{id:offer.id,accept:true});await until(async()=>{const s=await desktop.invoke('direct_status');return s.transfers.find(t=>t.id===offer.id)?.phase==='completed';});assert.deepEqual(await readFile(join(received,'original-24bit-96khz.wav')),bytes);
     const downloadTransfer=(await desktop.invoke('direct_status')).transfers.find(t=>t.peerId===phone.id&&t.direction==='outgoing');
     const verify=await browser.call('DOM.querySelector',{nodeId:document.root.nodeId,selector:`#transfer-${downloadTransfer.id} input[type=file]`});await browser.call('DOM.setFileInputFiles',{nodeId:verify.nodeId,files:[saved]});
@@ -100,8 +102,24 @@ try{
     // A test target in WebView2 can remain hidden and suspend media playback.
     // Exercise the real preview response and decoder without claiming playback.
     const preview=await browser.evaluate(`Promise.race([(async()=>{const a=${mp3Row}.querySelector('audio');const r=await fetch(a.src);if(!r.ok)return false;const context=new OfflineAudioContext(2,44100,44100);const decoded=await context.decodeAudioData(await r.arrayBuffer());return decoded.duration>0;})(),new Promise((_,reject)=>setTimeout(()=>reject(new Error('MP3 decode timeout')),15000))])`);assert(preview,'MP3 preview did not decode');
+    // A cancelled mobile upload must end as Cancelada, not remain Pausada/running.
+    await until(()=>browser.evaluate(`Array.from(document.querySelectorAll('#mobile-history-items article')).some(r=>r.textContent.includes('generated-silence.mp3')&&r.textContent.includes('Rechazada'))`));
+    await browser.call('DOM.setFileInputFiles',{nodeId:uploadInput.nodeId,files:[source]});
+    await browser.evaluate(`document.getElementById('send').click()`);
+    const cancelled=await until(async()=>{const s=await desktop.invoke('direct_status');return s.transfers.find(t=>t.peerId===phone.id&&t.direction==='incoming'&&t.phase==='pending');});
+    await browser.evaluate(`Array.from(document.querySelectorAll('#jobs button')).find(b=>!b.disabled&&b.textContent==='Cancelar y borrar temporal').click()`);
+    await until(async()=>{const s=await desktop.invoke('direct_status');return s.transfers.find(t=>t.id===cancelled.id)?.phase==='cancelled';});
+    await until(()=>browser.evaluate(`Array.from(document.querySelectorAll('#jobs article')).some(r=>r.textContent.includes('Cancelada')&&!r.textContent.includes('Pausada'))`));
+    assert(await browser.evaluate(`!document.getElementById('mobile-history').open`));
+    assert(await browser.evaluate(`document.querySelectorAll('#toast-stack .toast').length<=1`),'Compact screens must not be covered by stacked notices');
     assert(await browser.evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth+1'));assert.equal(browser.errors.length,0);output.browser=true;
     const mobileShot=await browser.call('Page.captureScreenshot',{format:'png'});await writeFile(join(folder,'mobile.png'),Buffer.from(mobileShot.data,'base64'));
+    for(const theme of ['light','dark']){
+      await browser.evaluate(`document.getElementById('mobile-theme').value=${JSON.stringify(theme)};document.getElementById('mobile-theme').dispatchEvent(new Event('change'))`);
+      assert.equal(await browser.evaluate('document.documentElement.dataset.theme'),theme);
+      const themed=await browser.call('Page.captureScreenshot',{format:'png'});await writeFile(join(folder,`mobile-${theme}.png`),Buffer.from(themed.data,'base64'));
+    }
+    await browser.evaluate(`document.getElementById('mobile-theme').value='system';document.getElementById('mobile-theme').dispatchEvent(new Event('change'))`);
   }
   assert(await desktop.evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth+1'));assert.equal(desktop.errors.length,0);
   const report={result:'passed',...output,bind:process.argv.includes('--lan')?'LAN address on this host':'loopback',physicalIphoneTested:false};

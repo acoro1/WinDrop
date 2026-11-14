@@ -528,7 +528,7 @@ async fn complete(
                 "El tamaño o SHA-256 final no coincide; archivo descartado",
             ));
         }
-        let target = c.settings.destination.join(&e.info.name);
+        let target = u.target.clone();
         let file = u.file.take().ok_or(bad("Archivo ya cerrado"))?;
         match file.persist_noclobber(target) {
             Ok(_) => {}

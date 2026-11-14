@@ -2,8 +2,28 @@
 
 ## WinDrop Direct: transferencia por navegador
 
-Esta es una prueba pendiente en un iPhone físico; Edge con viewport móvil no
-valida Safari. No requiere activar AirDrop ni instalar una app en el iPhone.
+El usuario ha confirmado una prueba física satisfactoria con iPhone: envío y
+recepción de archivos en ambas direcciones. La revisión posterior de apariencia
+conserva ese transporte; su nueva presentación móvil todavía debe revisarse en
+Safari físico. Edge con viewport móvil no sustituye esa revisión. No requiere
+activar AirDrop ni instalar una app en el iPhone.
+
+### Revisión visual posterior
+
+Claro, Oscuro y Automático están disponibles en Windows y en el navegador.
+Historial y Ajustes de Windows permanecen cerrados al abrir la aplicación.
+La carpeta se cambia desde Recibir, sin detener Direct: cada recepción ya
+aceptada termina en su carpeta original y las siguientes usan la nueva.
+Los archivos completados generan un único toast con acceso a su carpeta;
+una descarga pendiente de comprobar en Safari conserva ese estado explícito.
+
+Pruebas automatizadas: `npm run test:ui`, `npm run test:ui:integration`, suite
+Rust y la integración Direct existente. La prueba WebView2 incluye consentimiento
+HTTP, Escape, tema persistente y del sistema, varias resoluciones, cambio de carpeta
+durante una transferencia real y caducidad real de una invitación de dos minutos.
+Las capturas se conservan bajo `artifacts/ui-integration/`. Las pruebas del cliente
+web mantienen la selección múltiple, subida, descarga a disco, verificación del
+archivo guardado y decodificación de MP3. No se modificó el firewall en esta revisión.
 
 ### Diagnóstico realizado el 14 de noviembre de 2026
 

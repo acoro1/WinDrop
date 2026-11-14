@@ -73,6 +73,7 @@ pub(super) struct Source {
 }
 pub(super) struct Incoming {
     pub file: Option<NamedTempFile>,
+    pub target: PathBuf,
     pub offset: u64,
     pub hash: Sha256,
 }
@@ -86,6 +87,12 @@ pub struct Log {
     pub at: u64,
     pub event: String,
     pub detail: String,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Receipt {
+    pub peer_name: String,
+    pub directory: Option<PathBuf>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,6 +113,7 @@ pub struct Snapshot {
     pub files: Vec<SharedFile>,
     pub transfers: Vec<Transfer>,
     pub history: Vec<Transfer>,
+    pub receipts: BTreeMap<String, Receipt>,
     pub logs: Vec<Log>,
     pub capabilities: Capabilities,
 }
@@ -126,6 +134,7 @@ pub(super) struct Core {
     pub transfers: BTreeMap<String, Entry>,
     pub uploads: BTreeMap<String, Arc<Mutex<Incoming>>>,
     pub history: Vec<Transfer>,
+    pub receipts: BTreeMap<String, Receipt>,
     pub logs: Vec<Log>,
     pub attempts: BTreeMap<String, (u64, u32)>,
 }
@@ -180,6 +189,10 @@ impl DirectTransport {
             .ok()
             .and_then(|b| serde_json::from_slice::<Vec<Transfer>>(&b).ok())
             .unwrap_or_default();
+        let receipts = std::fs::read(data_dir.join("direct-receipts.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
         Self(Arc::new(Inner {
             core: Mutex::new(Core {
                 settings,
@@ -198,6 +211,7 @@ impl DirectTransport {
                 transfers: BTreeMap::new(),
                 uploads: BTreeMap::new(),
                 history,
+                receipts,
                 logs: vec![],
                 attempts: BTreeMap::new(),
             }),
@@ -232,6 +246,10 @@ impl DirectTransport {
                 "direct-history.json",
                 serde_json::to_vec_pretty(&core.history),
             ),
+            (
+                "direct-receipts.json",
+                serde_json::to_vec_pretty(&core.receipts),
+            ),
         ] {
             let mut temp = NamedTempFile::new_in(&self.0.data_dir).map_err(|e| e.to_string())?;
             use std::io::Write;
@@ -243,12 +261,39 @@ impl DirectTransport {
         Ok(())
     }
     pub(super) fn archive(&self, core: &mut Core, id: &str) {
+        if let Some(t) = core.transfers.get_mut(id) {
+            if terminal(&t.info.phase) {
+                t.info.bytes_per_second = 0;
+                t.info.eta_seconds = None;
+            }
+            let name = core
+                .devices
+                .get(&t.info.peer_id)
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| "Dispositivo anterior".into());
+            core.receipts.entry(id.into()).or_insert(Receipt {
+                peer_name: name,
+                directory: None,
+            });
+        }
         if let Some(t) = core.transfers.get(id) {
             core.history.retain(|h| h.id != id);
             core.history.push(t.info.clone());
             if core.history.len() > 200 {
                 core.history.remove(0);
             }
+            let keep: std::collections::BTreeSet<_> = core
+                .history
+                .iter()
+                .map(|t| t.id.clone())
+                .chain(
+                    core.transfers
+                        .iter()
+                        .filter(|(_, e)| !terminal(&e.info.phase))
+                        .map(|(id, _)| id.clone()),
+                )
+                .collect();
+            core.receipts.retain(|id, _| keep.contains(id));
             if self.save(core).is_err() {
                 Self::log(
                     core,
@@ -288,6 +333,7 @@ impl DirectTransport {
             files: c.sources.values().map(|s| s.info.clone()).collect(),
             transfers: c.transfers.values().map(|e| e.info.clone()).collect(),
             history: c.history.clone(),
+            receipts: c.receipts.clone(),
             logs: c.logs.clone(),
             capabilities: self.capabilities(),
         })
@@ -368,6 +414,54 @@ impl DirectTransport {
         }
         c.settings = settings;
         self.save(&c)
+    }
+    /// Changes only future accepted uploads; each accepted temporary owns its target.
+    pub fn set_destination(&self, destination: PathBuf) -> Result<(), String> {
+        if !destination.is_absolute() {
+            return Err("Destino absoluto requerido".into());
+        }
+        std::fs::create_dir_all(&destination).map_err(|e| e.to_string())?;
+        let meta = std::fs::symlink_metadata(&destination).map_err(|e| e.to_string())?;
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err("Destino no es un directorio regular".into());
+        }
+        let destination = destination.canonicalize().map_err(|e| e.to_string())?;
+        let mut c = self.lock();
+        let mut settings = c.settings.clone();
+        settings.destination = destination;
+        // Commit only this settings file before changing memory. A history/receipt
+        // write must not leave the persisted destination different from the UI.
+        std::fs::create_dir_all(&self.0.data_dir).map_err(|e| e.to_string())?;
+        let mut temp = NamedTempFile::new_in(&self.0.data_dir).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        temp.write_all(&serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        temp.persist(self.0.data_dir.join("direct-settings.json"))
+            .map_err(|e| e.to_string())?;
+        c.settings = settings;
+        Self::log(
+            &mut c,
+            "destination_changed",
+            "Carpeta guardada para las siguientes recepciones; destinos activos conservados",
+        );
+        Ok(())
+    }
+    pub fn folder(&self, transfer_id: Option<&str>) -> Result<PathBuf, String> {
+        let c = self.lock();
+        match transfer_id {
+            None => Ok(c.settings.destination.clone()),
+            Some(id) => {
+                let t = c
+                    .history
+                    .iter()
+                    .find(|t| t.id == id && t.direction == "incoming" && t.phase == "completed")
+                    .ok_or("Recepción completada no encontrada")?;
+                c.receipts
+                    .get(&t.id)
+                    .and_then(|r| r.directory.clone())
+                    .ok_or_else(|| "Carpeta histórica no disponible".into())
+            }
+        }
     }
     pub async fn start(
         &self,
@@ -573,7 +667,7 @@ impl DirectTransport {
     }
     pub fn revoke(&self, peer: &str) -> Result<(), String> {
         let mut c = self.lock();
-        c.devices.remove(peer).ok_or("Dispositivo no encontrado")?;
+        let device = c.devices.remove(peer).ok_or("Dispositivo no encontrado")?;
         let ids: Vec<_> = c
             .transfers
             .iter()
@@ -581,6 +675,7 @@ impl DirectTransport {
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {
+            c.receipts.entry(id.clone()).or_default().peer_name = device.name.clone();
             self.cancel_locked(&mut c, &id, "cancelled");
         }
         Self::log(
@@ -763,10 +858,20 @@ impl TransferTransport for DirectTransport {
             return Err("Espacio libre insuficiente para reservar esta recepción".into());
         }
         let file = NamedTempFile::new_in(&c.settings.destination).map_err(|e| e.to_string())?;
+        let receipt = Receipt {
+            peer_name: c
+                .devices
+                .get(&e.info.peer_id)
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| "Dispositivo".into()),
+            directory: Some(c.settings.destination.clone()),
+        };
+        c.receipts.insert(id.into(), receipt);
         c.uploads.insert(
             id.into(),
             Arc::new(Mutex::new(Incoming {
                 file: Some(file),
+                target,
                 offset: 0,
                 hash: Sha256::default(),
             })),

@@ -71,3 +71,40 @@ pub fn direct_configure(
 ) -> Result<(), String> {
     state.configure(settings)
 }
+
+#[tauri::command]
+pub fn direct_destination(
+    state: tauri::State<'_, DirectTransport>,
+    destination: std::path::PathBuf,
+) -> Result<(), String> {
+    state.set_destination(destination)
+}
+
+#[tauri::command]
+pub fn direct_open_folder(
+    state: tauri::State<'_, DirectTransport>,
+    transfer_id: Option<String>,
+) -> Result<(), String> {
+    let path = state.folder(transfer_id.as_deref())?;
+    if !path.is_dir() {
+        return Err("La carpeta ya no está disponible".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let raw = path.to_string_lossy();
+        let folder = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{unc}")
+        } else {
+            raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+        };
+        std::process::Command::new("explorer.exe")
+            .creation_flags(0x08000000)
+            .arg(folder)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("Abrir carpeta solo está disponible en Windows".into())
+}

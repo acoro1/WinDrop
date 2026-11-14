@@ -1,20 +1,24 @@
 import { sha256 } from '@noble/hashes/sha2.js';
+import { mountTheme, presentation, toast, TransferTracker, formatBytes } from '../shared/ui';
 
 type Transfer = { id:string; name:string; size:number; done:number; phase:string; direction:string; sha256:string|null; bytesPerSecond:number; etaSeconds:number|null };
 type Shared = { id:string; name:string; size:number; sha256:string; mediaType:string };
 type RemoteState = { device:{ id:string; name:string; code:string; phase:string }; secure:boolean; blockSize:number; files:Shared[]; transfers:Transfer[] };
 const el = (id:string) => document.getElementById(id)!;
+mountTheme(el('mobile-theme') as HTMLSelectElement);
+const tracker=new TransferTracker();
 const hex = (bytes:Uint8Array) => Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
-const size = (n:number) => `${(n/1048576).toFixed(2)} MiB`;
+const size = formatBytes;
 const label:Record<string,string> = {verifying:'Verificando archivo en disco',pending:'Esperando aceptación',ready:'Aceptada',receiving:'Recibiendo',sending:'Enviando',completed:'SHA-256 verificado',rejected:'Rechazada',cancelled:'Cancelada',expired:'Caducada',failed:'Fallida',interrupted:'Interrumpida; puedes reanudar',accepted:'Recepción aceptada',awaiting_verification:'Bytes enviados; verifica el archivo guardado',partial:'Descarga parcial'};
-const message = (text:string) => { el('status').textContent=text; };
+const message = (text:string) => { if(el('status').textContent!==text)el('status').textContent=text; };
 let invitation=location.hash.slice(1);
 history.replaceState(null,'',location.pathname);
 let remote:RemoteState|undefined;
 let lastFiles='';
 const prepared = new Map<string,string>();
 const verifying = new Set<string>();
-const jobs = new Map<string,{file:File; controller:AbortController; stopped:boolean; running:boolean; row:HTMLElement; text:HTMLElement; progress:HTMLProgressElement}>();
+const jobs = new Map<string,{file:File; controller:AbortController; stopped:boolean; cancelled?:boolean; running:boolean; row:HTMLElement; text:HTMLElement; progress:HTMLProgressElement}>();
+const cleanedJobs=new Set<string>();
 
 // A dropped Wi-Fi connection must not leave Safari waiting without an end.
 async function request<T>(path:string, options:RequestInit={}):Promise<T>{
@@ -41,7 +45,8 @@ function showFiles(files:Shared[]){
   if(!files.length)el('files').textContent='El PC todavía no ha compartido archivos.';
   for(const file of files){
     const row=document.createElement('article');const name=document.createElement('strong');name.textContent=file.name;
-    row.append(name,detail(`${size(file.size)} · Original sin modificar`),detail(`SHA-256: ${file.sha256}`));
+    const integrity=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Integridad SHA-256';integrity.append(summary,detail(file.sha256));
+    row.append(name,detail(`${size(file.size)} · Original sin modificar`),integrity);
     row.append(button('Preparar descarga',async()=>{
       const t=await api<Transfer>('/api/downloads','POST',{fileId:file.id});prepared.set(file.id,t.id);
       const link=document.createElement('a');link.className='download';link.textContent='Descargar original';link.href=`/download/${t.id}`;link.download=file.name;
@@ -50,7 +55,7 @@ function showFiles(files:Shared[]){
         const audio=document.createElement('audio');audio.controls=true;audio.preload='none';audio.src=`/download/${t.id}?preview=true`;
         audio.onerror=()=>message('Este navegador no reproduce el formato. Descarga el original; no se convierte.');row.append(audio);
       }));
-      message('Recepción aceptada. Pulsa Descargar original; Safari gestiona la ubicación de guardado.');
+      message('Descarga preparada. Guarda el original y verifícalo en Actividad.');
     }));el('files').append(row);
   }
 }
@@ -58,7 +63,7 @@ function showTransfers(transfers:Transfer[]){
   // Keep active file selectors intact while the person is choosing a saved file.
   for(const t of transfers){
     let row=document.getElementById(`transfer-${t.id}`);
-    if(!row){row=document.createElement('article');row.id=`transfer-${t.id}`;const title=document.createElement('strong');title.textContent=t.name;const info=detail('');info.className='info';const progress=document.createElement('progress');progress.max=1;progress.value=0;
+    if(!row){row=document.createElement('article');row.id=`transfer-${t.id}`;row.className='transfer';const title=document.createElement('strong');title.textContent=t.name;const info=detail('');info.className='info';const progress=document.createElement('progress');progress.max=1;progress.value=0;progress.setAttribute('aria-label',`Progreso de ${t.name}`);
       row.append(title,info,progress,button('Cancelar',async()=>{await api(`/api/${t.direction==='incoming'?'uploads':'downloads'}/${t.id}`,'DELETE');}));
       if(t.direction==='outgoing'){
         const input=document.createElement('input');input.type='file';input.setAttribute('aria-label',`Verificar archivo guardado ${t.name}`);
@@ -71,22 +76,33 @@ function showTransfers(transfers:Transfer[]){
         const l=document.createElement('label');l.textContent='Verificar archivo descargado ';l.append(input);row.append(l);
       }el('transfers').prepend(row);
     }
-    row.querySelector('.info')!.textContent=`${label[t.phase]||t.phase} · ${size(t.done)} / ${size(t.size)} · ${size(t.bytesPerSecond)}/s${t.etaSeconds===null?'':` · ~${t.etaSeconds}s`}`;
-    row.querySelector('progress')!.value=t.size?t.done/t.size:0;
-    for(const b of row.querySelectorAll('button'))b.disabled=['completed','cancelled','failed','expired','rejected'].includes(t.phase);
+    const view=presentation(t);row.classList.toggle('final',view.terminal);row.dataset.phase=t.phase;
+    row.querySelector('.info')!.textContent=`${view.label} · ${size(t.done)} / ${size(t.size)}${view.busy&&t.phase!=='verifying'?` · ${size(t.bytesPerSecond)}/s`:''}`;
+    row.querySelector('progress')!.value=view.percent/100;
+    for(const b of row.querySelectorAll('button'))b.disabled=view.terminal;
+    const input=row.querySelector('label');if(input)input.hidden=view.terminal;
+    const parent=el(view.terminal?'mobile-history-items':'transfers');if(row.parentElement!==parent)parent.prepend(row);
+    row.hidden=!view.terminal&&t.direction==='incoming'&&jobs.has(t.id);
+    const job=jobs.get(t.id);
+    if(job&&view.terminal){job.text.textContent=view.label;job.progress.value=view.percent/100;for(const b of job.row.querySelectorAll('button'))b.disabled=true;
+      if(!cleanedJobs.has(t.id)){cleanedJobs.add(t.id);setTimeout(()=>{job.row.remove();if(!job.running)jobs.delete(t.id);},6500);}}
   }
+  el('mobile-active').hidden=!transfers.some(t=>!presentation(t).terminal&&!(t.direction==='incoming'&&jobs.has(t.id)));
+  const history=el('mobile-history-items');while(history.children.length>200)history.lastElementChild?.remove();
 }
 let refreshing=false;
 async function refresh(){
   if(refreshing)return;refreshing=true;
-  try{const first=!remote;remote=await api<RemoteState>('/api/state');el('code').textContent=remote.device.code;
+  try{const wasApproved=remote?.device.phase==='approved';remote=await api<RemoteState>('/api/state');el('code').textContent=remote.device.code;
     const approved=remote.device.phase==='approved';el('pair').hidden=approved;el('connected').hidden=!approved;
     if(!approved)message('Solicitud enviada. Confirma el código en la ventana de Windows.');
-    else {if(first)message('Conectado al PC. Los archivos se transfieren sin conversión.');showFiles(remote.files);showTransfers(remote.transfers);}
+    else {if(!wasApproved)message('Conectado al PC. Ya puedes enviar y recibir originales.');showFiles(remote.files);showTransfers(remote.transfers);
+      for(const t of tracker.update(remote.transfers)){const title=t.phase==='completed'?(t.direction==='incoming'?'Archivo enviado':'Archivo recibido'):presentation(t).label;toast(title,`${t.name} · ${presentation(t).label}`);message(`${title}: ${t.name}`);}}
   }catch(e){message(`Conexión no disponible: ${String(e)}. Escanea un QR nuevo si la sesión ha caducado.`);}
   finally{refreshing=false;}
 }
 el('security').textContent=location.protocol==='https:'?'HTTPS: conexión cifrada. Comprueba el nombre del PC y el código de emparejamiento.':'HTTP local sin cifrado: archivos y sesión pueden ser observados o alterados por alguien en la red. Úsalo solo en una red privada de confianza. Para datos sensibles, configura HTTPS en Windows.';
+el('mobile-security-label').textContent=location.protocol==='https:'?'◇ HTTPS · conexión cifrada':'◇ HTTP · sin cifrado · más información';
 el('connect').onclick=async()=>{
   const connect=el('connect') as HTMLButtonElement;connect.disabled=true;
   try{if(!invitation)throw new Error('Escanea un QR nuevo en Windows');
@@ -120,8 +136,8 @@ async function runUpload(id:string){
     job.text.textContent='Todos los bloques recibidos. Windows está verificando SHA-256 del archivo en disco...';
     const done=await api<Transfer>(`/api/uploads/${id}/complete`,'POST',{sha256:hex(h.digest())},signal);
     job.text.textContent=`Guardado en Windows · SHA-256 ${done.sha256}`;job.progress.value=1;
-  }catch(e){job.text.textContent=job.stopped?'Pausada. Puedes reanudar verificando el prefijo.':`Interrumpida: ${String(e)}. Reanuda para verificar el prefijo.`;}
-  finally{job.running=false;await refresh();}
+  }catch(e){job.text.textContent=job.cancelled?'Cancelada':job.stopped?'Pausada. Puedes reanudar verificando el prefijo.':`Interrumpida: ${String(e)}. Reanuda para verificar el prefijo.`;if(!job.stopped)toast('No se pudo completar el envío',String(e));}
+  finally{job.running=false;await refresh();if(cleanedJobs.has(id)&&!job.row.isConnected)jobs.delete(id);}
 }
 el('send').onclick=async()=>{
   const files=(el('uploads') as HTMLInputElement).files;if(!files?.length)return;const selected=Array.from(files);
@@ -129,8 +145,8 @@ el('send').onclick=async()=>{
   try{for(const file of selected){
     const t=await api<Transfer>('/api/uploads','POST',{name:file.name,size:file.size});
     const row=document.createElement('article');const title=document.createElement('strong');title.textContent=file.name;const text=detail('Solicitud enviada');const progress=document.createElement('progress');progress.max=1;progress.value=0;
-    const job={file,controller:new AbortController(),stopped:false,running:false,row,text,progress};jobs.set(t.id,job);
-    row.append(title,text,progress,button('Pausar',()=>{job.stopped=true;job.controller.abort();}),button('Reanudar',()=>runUpload(t.id)),button('Cancelar y borrar temporal',async()=>{job.stopped=true;job.controller.abort();await api(`/api/uploads/${t.id}`,'DELETE');text.textContent='Cancelada';}));
+    const job={file,controller:new AbortController(),stopped:false,cancelled:false,running:false,row,text,progress};jobs.set(t.id,job);
+    row.append(title,text,progress,button('Pausar',()=>{job.stopped=true;job.controller.abort();}),button('Reanudar',()=>runUpload(t.id)),button('Cancelar y borrar temporal',async()=>{job.stopped=true;job.controller.abort();try{await api(`/api/uploads/${t.id}`,'DELETE');job.cancelled=true;text.textContent='Cancelada';await refresh();}catch(e){job.cancelled=false;text.textContent='Cancelación no confirmada. Reintenta cuando vuelva la conexión.';throw e;}}));
     el('jobs').append(row);void runUpload(t.id);
   }}catch(e){message(String(e));}finally{b.disabled=false;}
 };

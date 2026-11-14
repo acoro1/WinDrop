@@ -380,6 +380,8 @@ pub fn run() {
             direct::commands::direct_receive,
             direct::commands::direct_cancel,
             direct::commands::direct_configure,
+            direct::commands::direct_destination,
+            direct::commands::direct_open_folder,
             app_status,
             wifi_adapters,
             radio_diagnostics,

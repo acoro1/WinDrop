@@ -4,6 +4,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { mountLinkTest } from './link-test';
 import { mountDirect } from './direct';
+import { mountTheme } from '../shared/ui';
 import type { Observations, PcapInterface, CaptureReport as PcapCapture } from './protocol-types';
 
 type Adapter = { name: string; description: string; status: string; driverVersion: string; npcapModes?: string[]; npcapMonitorAdvertised?: boolean; npcapProbeError?: string | null };
@@ -33,8 +34,11 @@ for (const child of Array.from(main.children)) {
 }
 const directMode = document.createElement('div'); directMode.id = 'direct-mode';
 main.querySelector('footer')!.before(directMode, nativeMode);
-document.querySelector('header .sub')!.textContent = 'Archivos originales por red local. WinDrop Native conserva AirDrop/AWDL como modo experimental.';
-const directNavigation = document.createElement('a'); directNavigation.className = 'navitem selected'; directNavigation.href = '#direct-mode'; directNavigation.textContent = '↗   WinDrop Direct';
+document.querySelector('header h1')!.textContent = 'Comparte a tu manera.';
+document.querySelector('header .sub')!.textContent = 'Conecta un dispositivo. Envía y recibe archivos originales.';
+const appearance=document.createElement('label');appearance.className='appearance-control';appearance.textContent='Apariencia';
+const themeSelect=document.createElement('select');themeSelect.id='appearance';themeSelect.setAttribute('aria-label','Apariencia');appearance.append(themeSelect);document.querySelector('header')!.append(appearance);mountTheme(themeSelect);
+const directNavigation = document.createElement('a'); directNavigation.className = 'navitem selected'; directNavigation.href = '#direct-mode'; directNavigation.textContent = '↗   Compartir';
 const nativeNavigation = document.createElement('a'); nativeNavigation.className = 'navitem'; nativeNavigation.href = '#native-mode'; nativeNavigation.textContent = '⌁   Native · experimental';
 document.querySelector('.sidebar .navitem')!.before(directNavigation, nativeNavigation);
 function switchMode(native: boolean) {
@@ -42,7 +46,8 @@ function switchMode(native: boolean) {
   directNavigation.classList.toggle('selected', !native); nativeNavigation.classList.toggle('selected', native);
   document.querySelectorAll<HTMLElement>('.native-navigation').forEach(item => { item.hidden = !native; });
 }
-directNavigation.onclick = () => switchMode(false); nativeNavigation.onclick = () => switchMode(true);
+directNavigation.onclick = e => { e.preventDefault(); switchMode(false); window.scrollTo(0,0); };
+nativeNavigation.onclick = e => { e.preventDefault(); switchMode(true); window.scrollTo(0,0); };
 for (const item of document.querySelectorAll<HTMLAnchorElement>('.sidebar a')) {
   if (item !== directNavigation && item !== nativeNavigation) { item.classList.remove('selected'); item.classList.add('native-navigation'); item.addEventListener('click', () => switchMode(true)); }
 }
