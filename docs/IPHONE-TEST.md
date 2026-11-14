@@ -5,6 +5,64 @@
 Esta es una prueba pendiente en un iPhone físico; Edge con viewport móvil no
 valida Safari. No requiere activar AirDrop ni instalar una app en el iPhone.
 
+### Diagnóstico realizado el 14 de noviembre de 2026
+
+En este PC, Wi-Fi es Intel Wireless-AC 9462, IPv4 `192.168.1.130/24`, puerta
+de enlace `192.168.1.1`, perfil **Private**. `192.168.56.1` pertenece a VirtualBox
+y no debe usarse para el iPhone; las direcciones `169.254.*` tampoco representan
+la Wi-Fi operativa. Al iniciar el diagnóstico no había WinDrop ni un listener
+Direct activos, por lo que no pudo recuperarse el QR del intento original.
+La versión de if-addrs utilizada devuelve nombres descriptivos en Windows;
+no se demostró un fallo por nombres GUID en esta instalación.
+La puerta de enlace respondió a ICMP. En Wi-Fi solo se observó una IPv6 link-local;
+los DNS IPv4 configurados eran `100.100.1.1` y `100.90.1.1`. No se modificaron.
+La URL HTTP numérica no depende de resolver un nombre DNS ni de IPv6.
+
+El firewall está activo, con política `BlockInbound,AllowOutbound` y avisos de
+aplicaciones deshabilitados. No se encontró una regla específica para WinDrop.
+La lectura de algunos filtros devolvió acceso denegado; los candidatos amplios
+que se pudieron leer incluyen restricciones por paquete de otras aplicaciones.
+Esto justifica revisar el firewall, pero no demuestra un descarte del iPhone.
+No se cambiaron reglas, perfil, certificados ni ajustes del router. Los registros
+de descartes estaban deshabilitados; no se activaron sin autorización.
+
+Fallos de código corregidos y cubiertos con pruebas: un nombre guardado para
+TLS sustituía también la IP en HTTP; detener durante la preparación TLS podía
+dejar arrancar un listener tardío. Además, la interfaz no actualizaba el registro
+si no cambiaban dispositivos/transferencias. Estos defectos existen en el código
+anterior; no prueban por sí solos la causa del intento de Safari no observado.
+La prueba grande de esta sesión sí reprodujo otro fallo: HTTP 408 durante la
+relectura SHA-256 final de 2.147.483.665 bytes. Se corrigió con un plazo específico
+y acotado para verificación autenticada, estado visible y cancelación de la
+relectura. Este fallo de finalización no explica una página inicial que no carga.
+La repetición completa tras corregirlo pasó en ambas direcciones con ese tamaño,
+SHA-256 y archivo recibido en disco. Las 35 pruebas Rust y la prueba del cliente
+en Edge/WebView2 también pasaron. El listener quedó en
+`http://192.168.1.130:29876/`, limitado a Wi-Fi, con invitación renovable desde
+la ventana de `npm run dev`. No se verificó una conexión física desde el iPhone.
+
+### Cómo separar los fallos desde el iPhone
+
+1. Con Direct iniciado en Wi-Fi, abrir **exactamente**
+   `http://192.168.1.130:29876/` si se ha consentido HTTP. Esta URL sin fragmento
+   comprueba que carga la página; para emparejar hace falta el QR/invitación
+   completo y vigente. No sustituir `http` por `https` si el servidor es HTTP.
+2. Si no carga ni el texto HTML, revisar el contador y registro de Windows.
+   Sin solicitudes: investigar firewall, IP incorrecta, Wi-Fi de invitados,
+   aislamiento de clientes, VPN o ruta. Que Windows abra su propia IP no
+   descarta ninguno de esos bloqueos de entrada. No cambiar el router a ciegas.
+3. Si aparece «HTML recibido» pero no la interfaz, comprobar `/client.js`.
+   Una respuesta 403 indica rechazo de Host/Origin/subred; una 401 al emparejar
+   indica invitación caducada/usada, no un puerto inaccesible.
+4. Escanear un QR recién renovado (dos minutos, un uso), solicitar conexión,
+   comparar el código y aprobar manualmente en Windows. Una petición de otra
+   IP solo acredita tráfico observado; anotar IP del iPhone y confirmar su UI.
+5. Completar la matriz de transferencias que sigue. Guardar modelo y versión de
+   iOS/Safari, resultado de ambas direcciones y hashes reales. Hasta entonces
+   **Safari/iPhone físico permanece pendiente**.
+
+### Matriz física pendiente
+
 1. Mantener una sola sesión `npm run dev`. Conectar PC/iPhone a la misma LAN
    privada sin aislamiento entre clientes. Elegir en Direct la IP Wi-Fi real.
 2. Elegir carpeta de recepción. Configurar HTTPS con nombre/IP y certificado de

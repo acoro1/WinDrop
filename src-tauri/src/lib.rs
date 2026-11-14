@@ -369,6 +369,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             direct::commands::direct_status,
+            direct::commands::direct_probe,
             direct::commands::direct_interfaces,
             direct::commands::direct_start,
             direct::commands::direct_stop,

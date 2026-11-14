@@ -23,7 +23,7 @@ const folder=resolve('artifacts/direct-integration');await mkdir(folder,{recursi
 const received=join(folder,`received-${Date.now()}`);await mkdir(received,{recursive:true});
 let originalSettings;let browser;let started=false;
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-const output={http:false,qr:false,upload:false,download:false,sha256:false,browser:false,largeBytes:0};
+const output={http:false,resources:false,localProbe:false,qr:false,upload:false,download:false,sha256:false,browser:false,largeBytes:0};
 const largeFiles=[];
 try{
   const before=await desktop.invoke('direct_status');assert(!before.running,'A user Direct server is already running; leave it untouched');originalSettings=before.settings;
@@ -37,9 +37,15 @@ try{
   const mp3source=join(folder,'generated-silence.mp3');await writeFile(mp3source,mp3);
   await desktop.invoke('direct_share',{paths:[source,mp3source]});
   let address='127.0.0.1';
-  if(process.argv.includes('--lan')){const interfaces=await desktop.invoke('direct_interfaces');address=interfaces.find(i=>/wi-fi|wifi|wireless|wlan/i.test(i.name))?.address||interfaces.find(i=>/^(192\.168\.|10\.)/.test(i.address))?.address;assert(address,'No private LAN address available');}
+  if(process.argv.includes('--lan')){const interfaces=await desktop.invoke('direct_interfaces');address=process.env.WINDROP_LAN_IP||interfaces.find(i=>/wi-fi|wifi|wireless|wlan/i.test(i.name))?.address;assert(interfaces.some(i=>i.address===address),'Set WINDROP_LAN_IP to the actual LAN interface; never guess a virtual adapter');}
   let state=await desktop.invoke('direct_start',{address,port:0,allowPlaintext:true});started=true;
   const parsed=new URL(state.url);const base=parsed.origin;const token=parsed.hash.slice(1);
+  assert.equal(parsed.hostname,address);assert.equal(base,state.origin);assert.equal(state.listenAddress,`${address}:${parsed.port}`);
+  for(const [path,type,marker] of [['/','text/html','id="uploads"'],['/client.js','text/javascript','/api/pair']]){
+    const r=await fetch(`${base}${path}`);assert.equal(r.status,200);assert(r.headers.get('content-type').startsWith(type));assert.equal(r.headers.get('cache-control'),'no-store');assert((await r.text()).includes(marker));
+  }
+  output.resources=true;
+  assert((await desktop.invoke('direct_probe')).includes('Safari pendiente'));output.localProbe=true;
   assert.equal(await(await fetch(`${base}/api/state`)).status,401);
   // Decode the actual QR rendered in the native WebView, not an encoded fixture.
   await until(()=>desktop.evaluate(`(()=>{const i=document.querySelector('#direct-qr img');return !!i?.complete&&i.naturalWidth>0&&decodeURIComponent(i.src.split(',')[1])===${JSON.stringify(state.qrSvg)};})()`));
@@ -72,7 +78,7 @@ try{
   }
   if(process.argv.includes('--browser')){
     await desktop.invoke('direct_rotate');state=await desktop.invoke('direct_status');
-    browser=await connect(9224,p=>p.type==='page');await browser.call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    browser=await connect(Number(process.env.WINDROP_BROWSER_CDP_PORT||9224),p=>p.type==='page'&&p.url!=='http://localhost:1420/');await browser.call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
     const downloads=join(folder,`downloads-${Date.now()}`);await mkdir(downloads,{recursive:true});await browser.call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
     await browser.call('Page.navigate',{url:state.url});await until(()=>browser.evaluate(`document.readyState==='complete'&&!!document.getElementById('connect')`));
     await browser.evaluate(`document.getElementById('device-name').value='Edge mobile viewport';document.getElementById('connect').click()`);
@@ -91,7 +97,9 @@ try{
     const mp3Row=`Array.from(document.querySelectorAll('#files article')).find(r=>r.querySelector('strong')?.textContent==='generated-silence.mp3')`;
     await browser.evaluate(`${mp3Row}.querySelector('button').click()`);await until(()=>browser.evaluate(`Array.from(${mp3Row}.querySelectorAll('button')).some(b=>b.textContent==='Escuchar vista previa')`));
     await browser.evaluate(`Array.from(${mp3Row}.querySelectorAll('button')).find(b=>b.textContent==='Escuchar vista previa').click()`);
-    const preview=await browser.evaluate(`(async()=>{const a=${mp3Row}.querySelector('audio');a.muted=true;await a.play();await new Promise(r=>setTimeout(r,200));const valid=a.readyState>=1&&a.duration>0;a.pause();return valid;})()`);assert(preview,'MP3 preview did not decode');
+    // A test target in WebView2 can remain hidden and suspend media playback.
+    // Exercise the real preview response and decoder without claiming playback.
+    const preview=await browser.evaluate(`Promise.race([(async()=>{const a=${mp3Row}.querySelector('audio');const r=await fetch(a.src);if(!r.ok)return false;const context=new OfflineAudioContext(2,44100,44100);const decoded=await context.decodeAudioData(await r.arrayBuffer());return decoded.duration>0;})(),new Promise((_,reject)=>setTimeout(()=>reject(new Error('MP3 decode timeout')),15000))])`);assert(preview,'MP3 preview did not decode');
     assert(await browser.evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth+1'));assert.equal(browser.errors.length,0);output.browser=true;
     const mobileShot=await browser.call('Page.captureScreenshot',{format:'png'});await writeFile(join(folder,'mobile.png'),Buffer.from(mobileShot.data,'base64'));
   }
@@ -99,7 +107,8 @@ try{
   const report={result:'passed',...output,bind:process.argv.includes('--lan')?'LAN address on this host':'loopback',physicalIphoneTested:false};
   await writeFile(join(folder,`result-${output.largeBytes?'large':'standard'}-${process.argv.includes('--lan')?'lan':'loopback'}.json`),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
 }finally{
-  if(started){await desktop.invoke('direct_stop');await until(async()=>{try{await desktop.invoke('direct_configure',{settings:originalSettings});return true;}catch{return false;}});}
+  if(started)await desktop.invoke('direct_stop');
+  if(originalSettings)await until(async()=>{try{await desktop.invoke('direct_configure',{settings:originalSettings});return true;}catch{return false;}});
   for(const path of largeFiles)await unlink(path).catch(()=>{});
   browser?.close();desktop.close();
 }

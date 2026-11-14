@@ -49,6 +49,22 @@ async fn guard(
     req: Request,
     next: Next,
 ) -> Response {
+    let method = req.method().clone();
+    // Only log the path, never query strings, cookies, fragments or request bodies.
+    let path = req
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|p| p.as_str())
+        .unwrap_or("<otra ruta>")
+        .to_owned();
+    {
+        let mut c = s.lock();
+        c.requests_received = c.requests_received.saturating_add(1);
+        if remote.ip() != std::net::IpAddr::V4(c.subnet.0) && !remote.ip().is_loopback() {
+            c.remote_requests_received = c.remote_requests_received.saturating_add(1);
+            c.last_remote_address = Some(remote.ip().to_string());
+        }
+    }
     let allowed = {
         let c = s.lock();
         let ip = match remote.ip() {
@@ -79,6 +95,11 @@ async fn guard(
                 || req.headers().get("x-windrop").is_some_and(|h| h == "1"))
     };
     if !allowed {
+        DirectTransport::log(
+            &mut s.lock(),
+            "request_denied",
+            &format!("{} {method} {path}: 403 (subred/Host/Origin)", remote.ip()),
+        );
         return (
             StatusCode::FORBIDDEN,
             "Petición fuera de la interfaz/origen local permitido",
@@ -92,7 +113,16 @@ async fn guard(
         )
             .into_response();
     };
-    let mut response = match tokio::time::timeout(Duration::from_secs(90), next.run(req)).await {
+    // Disk re-reading can outlast 90 s for multi-GiB files. Only an already
+    // approved session receives the longer, bounded verification deadline.
+    let seconds =
+        if path == "/api/uploads/{id}/complete" && auth(&s, req.headers(), remote, true).is_ok() {
+            600
+        } else {
+            90
+        };
+    let mut response = match tokio::time::timeout(Duration::from_secs(seconds), next.run(req)).await
+    {
         Ok(r) => r,
         Err(_) => (StatusCode::REQUEST_TIMEOUT, "Tiempo de petición agotado").into_response(),
     };
@@ -107,6 +137,18 @@ async fn guard(
         HeaderValue::from_static("nosniff"),
     );
     headers.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"));
+    // Successful polling is counted but does not evict useful diagnostics every second.
+    if path != "/api/state" || !response.status().is_success() {
+        DirectTransport::log(
+            &mut s.lock(),
+            "http_request",
+            &format!(
+                "{} {method} {path}: {}",
+                remote.ip(),
+                response.status().as_u16()
+            ),
+        );
+    }
     response
 }
 fn auth(
@@ -339,11 +381,16 @@ async fn upload_status(
             c.uploads.get(&id).cloned(),
         )
     };
-    let prefix = tokio::task::spawn_blocking(move || {
-        upload.map(|u| files::hex(&u.lock().unwrap().hash.clone().finalize()))
-    })
-    .await
-    .map_err(|_| bad("No se pudo consultar el prefijo"))?;
+    // Final verification owns the temporary file; status polling must stay responsive.
+    let prefix = if info.phase == "verifying" {
+        None
+    } else {
+        tokio::task::spawn_blocking(move || {
+            upload.map(|u| files::hex(&u.lock().unwrap().hash.clone().finalize()))
+        })
+        .await
+        .map_err(|_| bad("No se pudo consultar el prefijo"))?
+    };
     Ok(Json(
         serde_json::json!({"transfer":info,"prefixSha256":prefix}),
     ))
@@ -411,8 +458,8 @@ async fn complete(
     let peer = auth(&s, &h, ip, true)?;
     owned(&s, &id, &peer)?;
     tokio::task::spawn_blocking(move || {
-        let upload = {
-            let c = s.lock();
+        let (upload, cancel) = {
+            let mut c = s.lock();
             let entry = c
                 .transfers
                 .get(&id)
@@ -421,16 +468,44 @@ async fn complete(
             {
                 return Ok(Json(entry.info.clone()));
             }
-            c.uploads
+            if entry.info.phase == "verifying" {
+                return Err((
+                    StatusCode::CONFLICT,
+                    "Verificación en curso; consulta el estado",
+                ));
+            }
+            let cancel = entry.cancel.clone();
+            let upload = c
+                .uploads
                 .get(&id)
                 .cloned()
-                .ok_or((StatusCode::CONFLICT, "Recepción no activa"))?
+                .ok_or((StatusCode::CONFLICT, "Recepción no activa"))?;
+            let entry = c.transfers.get_mut(&id).unwrap();
+            entry.info.phase = "verifying".into();
+            entry.info.updated_at = now();
+            entry.info.bytes_per_second = 0;
+            entry.info.eta_seconds = None;
+            (upload, cancel)
         };
         let mut u = upload.lock().unwrap();
         // Hash actual disk bytes without holding the desktop/global state lock.
         let disk_hash = u.file.as_ref().and_then(|f| {
             f.as_file().sync_all().ok()?;
-            files::hash_file(f.as_file()).ok()
+            let mut hash = Sha256::default();
+            let mut offset = 0;
+            let mut buffer = vec![0; 128 * 1024];
+            loop {
+                if cancel.is_cancelled() {
+                    return None;
+                }
+                let n = files::read_at(f.as_file(), &mut buffer, offset).ok()?;
+                if n == 0 {
+                    break;
+                }
+                hash.update(&buffer[..n]);
+                offset += n as u64;
+            }
+            Some(files::hex(&hash.finalize()))
         });
         let mut c = s.lock();
         let e = c

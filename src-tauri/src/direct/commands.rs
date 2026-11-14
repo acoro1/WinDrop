@@ -8,6 +8,11 @@ pub fn direct_status(state: tauri::State<'_, DirectTransport>) -> Result<Snapsho
 pub fn direct_interfaces() -> Result<Vec<Interface>, String> {
     interfaces()
 }
+
+#[tauri::command]
+pub async fn direct_probe(state: tauri::State<'_, DirectTransport>) -> Result<String, String> {
+    state.probe().await
+}
 #[tauri::command]
 pub async fn direct_start(
     state: tauri::State<'_, DirectTransport>,

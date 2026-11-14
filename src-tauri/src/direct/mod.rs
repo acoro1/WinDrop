@@ -91,6 +91,12 @@ pub struct Log {
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub running: bool,
+    pub starting: bool,
+    pub origin: Option<String>,
+    pub listen_address: Option<SocketAddr>,
+    pub requests_received: u64,
+    pub remote_requests_received: u64,
+    pub last_remote_address: Option<String>,
     pub url: Option<String>,
     pub qr_svg: Option<String>,
     pub pairing_expires_at: u64,
@@ -107,6 +113,10 @@ pub(super) struct Core {
     pub settings: Settings,
     pub running: bool,
     pub origin: String,
+    pub listen_address: Option<SocketAddr>,
+    pub requests_received: u64,
+    pub remote_requests_received: u64,
+    pub last_remote_address: Option<String>,
     pub subnet: (Ipv4Addr, Ipv4Addr),
     pub pair_token: String,
     pub pairing_expires_at: u64,
@@ -175,6 +185,10 @@ impl DirectTransport {
                 settings,
                 running: false,
                 origin: String::new(),
+                listen_address: None,
+                requests_received: 0,
+                remote_requests_received: 0,
+                last_remote_address: None,
                 subnet: (Ipv4Addr::LOCALHOST, Ipv4Addr::new(255, 0, 0, 0)),
                 pair_token: String::new(),
                 pairing_expires_at: 0,
@@ -246,7 +260,8 @@ impl DirectTransport {
     }
     pub fn snapshot(&self) -> Result<Snapshot, String> {
         let c = self.lock();
-        let url = (c.running && c.pairing_expires_at > now() && !c.pair_token.is_empty())
+        let listening = c.running && self.0.handle.lock().unwrap().is_some();
+        let url = (listening && c.pairing_expires_at > now() && !c.pair_token.is_empty())
             .then(|| format!("{}/#{}", c.origin, c.pair_token));
         let qr_svg = url
             .as_ref()
@@ -257,8 +272,14 @@ impl DirectTransport {
                     .build()
             });
         Ok(Snapshot {
-            running: c.running,
-            secure: c.origin.starts_with("https:"),
+            running: listening,
+            starting: c.running && !listening,
+            origin: listening.then(|| c.origin.clone()),
+            listen_address: listening.then_some(c.listen_address).flatten(),
+            requests_received: c.requests_received,
+            remote_requests_received: c.remote_requests_received,
+            last_remote_address: c.last_remote_address.clone(),
+            secure: listening && c.origin.starts_with("https:"),
             url,
             qr_svg,
             pairing_expires_at: c.pairing_expires_at,
@@ -278,6 +299,47 @@ impl DirectTransport {
         c.pairing_expires_at = now() + PAIR_TTL;
         Self::log(&mut c, "qr_rotated", "Invitación temporal renovada");
         Ok(())
+    }
+    /// A request from this PC only. This never establishes reachability from iOS.
+    pub async fn probe(&self) -> Result<String, String> {
+        let origin = {
+            let c = self.lock();
+            if !c.running {
+                return Err("Direct está detenido".into());
+            }
+            c.origin.clone()
+        };
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .map_err(|e| e.to_string())?;
+        for (path, content_type) in [("/", "text/html"), ("/client.js", "text/javascript")] {
+            let response = client.get(format!("{origin}{path}")).send().await
+                .map_err(|e| format!("Prueba desde Windows {path}: {e}. Revisa DNS/TLS; no se omite la validación de certificados."))?;
+            if response.status() != reqwest::StatusCode::OK
+                || !response
+                    .headers()
+                    .get("content-type")
+                    .and_then(|h| h.to_str().ok())
+                    .is_some_and(|h| h.starts_with(content_type))
+            {
+                return Err(format!(
+                    "Recurso {path}: HTTP {} o tipo incorrecto",
+                    response.status()
+                ));
+            }
+            if response
+                .bytes()
+                .await
+                .map_err(|e| e.to_string())?
+                .is_empty()
+            {
+                return Err(format!("Recurso vacío: {path}"));
+            }
+        }
+        Ok(format!("Windows recibe HTML y JavaScript desde {origin}. Acceso desde Safari pendiente de prueba física."))
     }
     pub fn configure(&self, settings: Settings) -> Result<(), String> {
         let mut c = self.lock();
@@ -329,6 +391,7 @@ impl DirectTransport {
                 _ => None,
             })
             .ok_or("No se permite escuchar en una dirección pública o no local")?;
+        let stop = CancellationToken::new();
         let settings = {
             let mut c = self.lock();
             if c.running {
@@ -343,11 +406,19 @@ impl DirectTransport {
                 );
             }
             c.running = true;
+            *self.0.stop.lock().unwrap() = stop.clone();
             c.settings.clone()
         };
-        let result = self.start_server(ip, subnet, port, settings).await;
+        let result = self
+            .start_server(ip, subnet, port, settings, stop.clone())
+            .await;
         if let Err(e) = result {
-            self.lock().running = false;
+            // A cancelled start may finish after a newer start has begun.
+            let mut c = self.lock();
+            if !stop.is_cancelled() {
+                c.running = false;
+                stop.cancel();
+            }
             return Err(e);
         }
         self.snapshot()
@@ -358,6 +429,7 @@ impl DirectTransport {
         subnet: (Ipv4Addr, Ipv4Addr),
         port: u16,
         settings: Settings,
+        stop: CancellationToken,
     ) -> Result<(), String> {
         std::fs::create_dir_all(&settings.destination).map_err(|e| e.to_string())?;
         let listener = std::net::TcpListener::bind(SocketAddr::from((ip, port)))
@@ -374,13 +446,36 @@ impl DirectTransport {
         } else {
             None
         };
-        let host = if settings.hostname.is_empty() {
+        if tls.is_some() && !settings.hostname.is_empty() {
+            let resolved = tokio::time::timeout(
+                Duration::from_secs(5),
+                tokio::net::lookup_host((settings.hostname.as_str(), bound.port())),
+            )
+            .await
+            .map_err(|_| "Tiempo de resolución del nombre TLS agotado")?
+            .map_err(|e| format!("El nombre TLS no se resuelve: {e}"))?
+            .collect::<Vec<_>>();
+            if resolved.is_empty()
+                || resolved
+                    .iter()
+                    .any(|addr| addr.ip() != std::net::IpAddr::V4(ip))
+            {
+                return Err("El nombre TLS debe resolver únicamente a la IPv4 seleccionada; revisa DNS/IPv6 o usa la IP con un certificado válido para ella".into());
+            }
+        }
+        // A saved TLS hostname must never override the selected IPv4 in HTTP mode.
+        let host = if tls.is_none() || settings.hostname.is_empty() {
             ip.to_string()
         } else {
             settings.hostname.clone()
         };
+        let pair_token = files::random_id()?;
+        let handle = axum_server::Handle::new();
         {
             let mut c = self.lock();
+            if stop.is_cancelled() {
+                return Err("Inicio de Direct cancelado".into());
+            }
             c.origin = format!(
                 "{}://{}:{}",
                 if tls.is_some() { "https" } else { "http" },
@@ -388,6 +483,13 @@ impl DirectTransport {
                 bound.port()
             );
             c.subnet = subnet;
+            c.listen_address = Some(bound);
+            c.requests_received = 0;
+            c.remote_requests_received = 0;
+            c.last_remote_address = None;
+            c.pair_token = pair_token;
+            c.pairing_expires_at = now() + PAIR_TTL;
+            *self.0.handle.lock().unwrap() = Some(handle.clone());
             c.last_activity = now();
             Self::log(
                 &mut c,
@@ -395,14 +497,10 @@ impl DirectTransport {
                 "Servidor limitado a la interfaz local elegida",
             );
         }
-        self.rotate()?;
-        let handle = axum_server::Handle::new();
-        *self.0.handle.lock().unwrap() = Some(handle.clone());
-        let stop = CancellationToken::new();
-        *self.0.stop.lock().unwrap() = stop.clone();
         let service =
             http::router(self.clone()).into_make_service_with_connect_info::<SocketAddr>();
         let this = self.clone();
+        let server_stop = stop.clone();
         tokio::spawn(async move {
             let result = match tls {
                 Some(tls) => {
@@ -418,7 +516,7 @@ impl DirectTransport {
                         .await
                 }
             };
-            stop.cancel();
+            server_stop.cancel();
             let mut c = this.lock();
             c.running = false;
             if result.is_err() {
@@ -428,10 +526,12 @@ impl DirectTransport {
                     "El listener local ha terminado con error",
                 );
             }
+            // Unexpected listener failure must revoke sessions and stop active streams too.
+            drop(c);
+            this.stop();
             *this.0.handle.lock().unwrap() = None;
         });
         let this = self.clone();
-        let stop = self.0.stop.lock().unwrap().clone();
         tokio::spawn(async move {
             loop {
                 tokio::select! { _ = stop.cancelled() => break, _ = tokio::time::sleep(Duration::from_secs(5)) => {} }

@@ -108,6 +108,119 @@ impl Drop for Fixture {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn http_uses_bound_ip_despite_saved_tls_hostname_and_reports_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = DirectTransport::new(dir.path().join("data"), dir.path().join("received"));
+    let mut settings = s.snapshot().unwrap().settings;
+    settings.hostname = "unresolvable.invalid".into();
+    s.configure(settings).unwrap();
+    let state = s.start("127.0.0.1".into(), 0, true).await.unwrap();
+    let origin = state.origin.unwrap();
+    assert_eq!(origin, format!("http://{}", state.listen_address.unwrap()));
+    assert!(state.url.unwrap().starts_with(&format!("{origin}/#")));
+    let client = Client::builder().no_proxy().build().unwrap();
+    for path in ["/", "/client.js"] {
+        let r = client.get(format!("{origin}{path}")).send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()["cache-control"], "no-store");
+        assert!(!r.bytes().await.unwrap().is_empty());
+    }
+    let r = client
+        .get(&origin)
+        .header("Host", "evil.invalid")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+    let status = s.snapshot().unwrap();
+    assert_eq!(status.requests_received, 3);
+    assert_eq!(status.remote_requests_received, 0);
+    assert!(status.logs.iter().any(|l| l.event == "request_denied"));
+    assert!(s.probe().await.unwrap().contains("Safari pendiente"));
+    s.stop();
+    assert!(s.snapshot().unwrap().listen_address.is_none());
+    assert!(s.probe().await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verification_status_remains_responsive_and_can_be_cancelled() {
+    let f = Fixture::new().await;
+    let (_, cookie) = f.approved().await;
+    let bytes = vec![0x73; files::BLOCK_SIZE];
+    let id = f
+        .offer(&cookie, "cancel-verification.bin", bytes.len() as u64)
+        .await;
+    f.s.receive(&id, true).unwrap();
+    assert_eq!(
+        f.block(&cookie, &id, 0, bytes.clone(), None).await.status(),
+        StatusCode::OK
+    );
+    // Gate access to the real temporary file so cancellation is deterministic,
+    // independent of disk speed. All API operations still cross actual TCP.
+    let upload = f.s.lock().uploads[&id].clone();
+    let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let gate = tokio::task::spawn_blocking(move || {
+        let _file = upload.lock().unwrap();
+        let _ = held_tx.send(());
+        let _ = release_rx.recv_timeout(Duration::from_secs(30));
+    });
+    held_rx.await.unwrap();
+    let client = f.client.clone();
+    let url = format!("{}/api/uploads/{id}/complete", f.url);
+    let session = cookie.clone();
+    let completion = tokio::spawn(async move {
+        client
+            .post(url)
+            .header("x-windrop", "1")
+            .header("cookie", session)
+            .json(&json!({"sha256":files::digest(&bytes)}))
+            .send()
+            .await
+            .unwrap()
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while f.s.lock().transfers[&id].info.phase != "verifying" {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let status: Value = f
+        .client
+        .get(format!("{}/api/uploads/{id}", f.url))
+        .header("cookie", &cookie)
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status["transfer"]["phase"], "verifying");
+    assert!(status["prefixSha256"].is_null());
+    assert_eq!(
+        f.client
+            .delete(format!("{}/api/uploads/{id}", f.url))
+            .header("cookie", &cookie)
+            .header("x-windrop", "1")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    release_tx.send(()).unwrap();
+    gate.await.unwrap();
+    assert_eq!(completion.await.unwrap().status(), StatusCode::GONE);
+    assert!(!f
+        .dir
+        .path()
+        .join("received/cancel-verification.bin")
+        .exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pairing_confirmation_auth_expiration_revocation_and_origin_isolation() {
     let f = Fixture::new().await;
     assert!(f.s.snapshot().unwrap().qr_svg.unwrap().contains("<svg"));
@@ -581,8 +694,39 @@ async fn https_works_with_explicit_trust_and_rejects_untrusted_certificate() {
     settings.tls_cert = Some(cert_path);
     settings.tls_key = Some(key_path);
     s.configure(settings).unwrap();
+    // Stop while real asynchronous PEM reads are pending. No late listener may survive.
+    let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reserved.local_addr().unwrap().port();
+    drop(reserved);
+    let (starting, ()) = tokio::join!(s.start("127.0.0.1".into(), port, false), async {
+        while !s.lock().running {
+            tokio::task::yield_now().await;
+        }
+        s.stop();
+    });
+    assert!(starting.is_err());
+    assert!(!s.snapshot().unwrap().running);
+    assert!(tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+        .await
+        .is_err());
+    let mut settings = s.snapshot().unwrap().settings;
+    settings.hostname = "127.0.0.2".into();
+    s.configure(settings.clone()).unwrap();
+    assert!(s
+        .start("127.0.0.1".into(), port, false)
+        .await
+        .err()
+        .unwrap()
+        .contains("IPv4 seleccionada"));
+    assert!(!s.snapshot().unwrap().running);
+    settings.hostname.clear();
+    s.configure(settings).unwrap();
     s.start("127.0.0.1".into(), 0, false).await.unwrap();
     let url = s.lock().origin.clone();
+    assert!(
+        s.probe().await.is_err(),
+        "Self probe must never trust a self-signed certificate implicitly"
+    );
     assert!(Client::builder()
         .no_proxy()
         .build()

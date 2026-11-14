@@ -17,6 +17,9 @@ que haya radio operativa; sus motores y pruebas existentes se conservan.
 1. Ejecutar una sola instancia de `npm run dev`. Direct aparece por defecto.
 2. Elegir la IP de la Wi-Fi/Ethernet privada y el puerto (0 asigna uno libre).
    No elegir loopback para conectar un teléfono ni una interfaz de VirtualBox.
+   Si hay varias IP, ahora es obligatorio elegir una: Direct no supone que el
+   primer adaptador privado sea el de la LAN. La dirección y puerto efectivos
+   aparecen tras iniciar, incluso cuando se solicita un puerto libre con 0.
 3. Configurar HTTPS, o confirmar expresamente HTTP en una red de confianza.
    Iniciar Direct y escanear el QR. PC y teléfono deben poder comunicarse en la
    misma subred; el aislamiento de clientes de algunos routers impide hacerlo.
@@ -33,6 +36,67 @@ que haya radio operativa; sus motores y pruebas existentes se conservan.
 No se modifican reglas de firewall ni se configura UPnP/redirección de puertos.
 Si Windows bloquea conexiones LAN, habrá que autorizar por separado una regla
 limitada a la aplicación/interfaz/red privada. La app no la crea silenciosamente.
+
+### Diagnóstico de conexión
+
+La pantalla distingue preparación del servidor, listener activo y solicitudes
+HTTP recibidas. Muestra IP:puerto de escucha, protocolo, origen, invitación
+copiable y peticiones procedentes de otra IP. Estas últimas no identifican por
+sí solas un iPhone ni demuestran una transferencia correcta en Safari.
+
+**Comprobar desde Windows** descarga `/` y `/client.js` con un cliente Rust,
+sin proxy ni redirecciones y con un plazo de cinco segundos por recurso.
+Comprueba HTTP 200, tipos de contenido y cuerpos no vacíos. En HTTPS conserva
+la validación TLS normal; un certificado autofirmado no se acepta implícitamente.
+Esta prueba local no atraviesa el filtrado de entrada de otro equipo por Wi-Fi.
+
+El registro se actualiza aunque no cambien las transferencias. Registra
+dirección del cliente, método, plantilla de ruta y respuesta HTTP, incluidos
+rechazos de Host/Origin/subred, sin cookies, tokens, consultas ni cuerpos.
+Los fallos TLS anteriores a HTTP no aparecen como solicitudes HTTP: revisar
+el error de Safari y la comprobación local. Las consultas periódicas correctas
+se cuentan sin llenar el registro. El cliente limita las peticiones ordinarias
+a 95 segundos, incluida la lectura de la respuesta; no acumula consultas de estado simultáneas
+y vuelve a consultar al regresar al primer plano.
+
+HTTP siempre publica la IPv4 elegida aunque quede guardado un nombre TLS.
+En HTTPS, si se configura un nombre, su resolución en Windows debe contener
+únicamente esa IPv4. Esto detecta nombres incorrectos o registros IPv6 dirigidos
+a un listener inexistente; no garantiza que el DNS del iPhone sea idéntico.
+Detener durante la preparación TLS/DNS cancela también el arranque pendiente.
+
+Un listener limitado a `192.168.1.130` no tiene por qué responder en `127.0.0.1`.
+Para probar loopback hay que detenerlo y seleccionar explícitamente `127.0.0.1`.
+No se amplía la escucha a `0.0.0.0` solo para que ambas direcciones respondan.
+
+Diagnóstico reproducible de solo lectura, sin cambios de sistema:
+
+```powershell
+./scripts/direct-network-diagnostics.ps1 -Address 192.168.1.130 -Port 29876
+```
+
+El JSON incluye listener/PID/ejecutable, interfaces, rutas, perfiles y reglas
+candidatas, con sus restricciones de paquete/servicio. `InspectionErrors` indica
+si Windows impidió leer parte de los filtros; un inventario parcial no demuestra
+ausencia de reglas. No equivale a capturar paquetes descartados.
+
+Si una prueba física confirma que hace falta una excepción, revisar primero:
+
+```powershell
+# Vista previa; exige que este windrop.exe ya escuche en esa IP y puerto.
+./scripts/direct-firewall.ps1 -Address 192.168.1.130 -Port 29876
+# SOLO tras autorización explícita del propietario, en PowerShell elevado:
+./scripts/direct-firewall.ps1 -Address 192.168.1.130 -Port 29876 -Apply
+```
+
+La regla propuesta se limita al ejecutable `src-tauri/target/debug/windrop.exe`,
+TCP/puerto elegido, IP e interfaz elegidas, perfil Private y subred IPv4 concreta,
+con Edge Traversal bloqueado. El script se detiene ante reglas potencialmente
+equivalentes o errores de inspección; no modifica reglas existentes. Es una
+regla persistente de desarrollo: cuando deje de ser necesaria, su retirada
+explícita es `Remove-NetFirewallRule -Name 'WinDrop.Direct.Dev.TCP.29876'`.
+Cambiar de IP, puerto, interfaz o ruta del ejecutable requiere revisar la regla.
+Ni la aplicación ni las pruebas ejecutan `-Apply` ni la retirada automáticamente.
 
 ## HTTPS en Safari y alternativa sin certificados instalados
 
@@ -59,6 +123,16 @@ presenta HTTP como equivalente de seguridad a HTTPS.
 
 ## Archivos, streaming e integridad
 
+El bundle se genera para Safari 15 y posteriores. Usa `File.slice()` /
+`arrayBuffer()`, `fetch` y `AbortController`; el SHA-256 es software incremental
+de noble, sin depender de `crypto.subtle` ni de un contexto seguro para funcionar
+en HTTP consentido. No pide cámara, no utiliza almacenamiento local para las
+credenciales y no abre WebSockets. HTML y JavaScript se sirven desde el mismo
+origen; las API, progreso por consulta periódica y enlaces de descarga usan rutas
+relativas. No hay CORS abierto, redirección al localhost del PC ni recursos CDN.
+La cookie de sesión es HttpOnly/SameSite=Strict, y lleva Secure solo en HTTPS.
+La compatibilidad del motor y sus API no acredita una prueba física en iOS.
+
 - Sin filtros de extensión/MIME para transferir; no hay conversión, archivo ZIP
   implícito ni compresión con pérdida. MIME solo determina la vista previa.
 - Fuentes Windows abiertas sin compartir escritura/borrado mientras se ofrecen.
@@ -71,6 +145,13 @@ presenta HTTP como equivalente de seguridad a HTTPS.
   15 minutos sin actividad de esa transferencia. Reanudar comprueba el prefijo
   antes de continuar. Tras recargar la página, volver a seleccionar el mismo
   archivo y usar su botón de reanudación; no crear otra solicitud con Enviar.
+- La confirmación final muestra **Verificando archivo en disco** mientras relee
+  el temporal. Una prueba real de más de 2 GiB descubrió que esta operación podía
+  superar el antiguo plazo global de 90 segundos y devolver HTTP 408. Ahora
+  dispone de un máximo de 600 segundos en el servidor, exclusivamente para una
+  sesión ya aprobada, y 615 segundos en el cliente. Las demás peticiones conservan
+  90/95 segundos. Consultar el estado durante la verificación no espera al mutex
+  del archivo; cancelar o detener interrumpe la relectura entre bloques de 128 KiB.
 - Si se pierde la respuesta de un bloque, consultar el offset/prefijo antes de
   reintentar; nunca anexar el bloque a ciegas. Completar es idempotente si el
   mismo SHA-256 ya se confirmó. Cancelar borra el temporal; una entrega ya
@@ -106,7 +187,8 @@ La sesión usa cookie HttpOnly/SameSite=Strict y Secure en HTTPS, vinculada a IP
 con caducidad de una hora. Es necesaria aprobación en Windows antes de listar
 archivos. El QR no contiene credenciales permanentes. Se limitan intentos de
 emparejamiento, ocho dispositivos, 16 operaciones pendientes, cuatro flujos y
-32 peticiones simultáneas. Cada petición tiene plazo de 90 segundos; los bloques
+32 peticiones simultáneas. Las peticiones ordinarias tienen plazo de 90 segundos
+(verificación final autenticada: 600); los bloques
 permiten reintentar una conexión lenta sin reenviar todo el archivo.
 
 Solo la interfaz de escritorio selecciona rutas fuente y destino. Las peticiones
@@ -145,7 +227,7 @@ modifican certificados del sistema, firewall ni controladores. Edge con viewport
 móvil no constituye una prueba de Safari/iOS. Windows 10, Safari físico y otros
 sistemas requieren pruebas de dispositivo antes de anunciar validación específica.
 
-Resultados locales: 33/33 pruebas Rust; check, Clippy sin warnings, formato y
+Resultados anteriores a esta revisión: 33/33 pruebas Rust; check, Clippy sin warnings, formato y
 compilación TypeScript/Vite correctos. Integración Node ↔ Tauri real correcta con
 2.147.483.665 bytes en cada dirección, SHA-256 y memoria de archivo acotada. QR
 visible decodificado. Edge a 390×844 sin desbordamiento ni excepciones JavaScript:
@@ -153,3 +235,50 @@ descarga a disco, subida desde selector, verificación del archivo guardado y
 previsualización/decodificación de un MP3 de silencio. Se usó WAV PCM 24 bits/
 96 kHz y MP3 generado para pruebas. Las conexiones a la IP LAN son entre
 procesos del mismo PC, no una prueba con un segundo dispositivo físico.
+
+### Resultados de esta revisión (14 de noviembre de 2026)
+
+- `cargo test --manifest-path src-tauri/Cargo.toml`: **35/35**, más binarios y
+  doc-tests sin fallos. Incluye sockets HTTP/TLS reales, originales MP3/WAV,
+  invitaciones caducadas/usadas, aprobación, rechazo, cancelación, revocación,
+  aislamiento, Range y cierre. La nueva prueba de verificación mantiene un
+  temporal real ocupado para comprobar de forma determinista que consultar el
+  estado y cancelar por HTTP no quedan bloqueados.
+- Clippy con `--all-targets -- -D warnings`, `cargo fmt --check`, TypeScript,
+  compilación Vite, sincronización del bundle Direct y sintaxis de los scripts:
+  correctos. No se ejecutó `tauri build` ni se generaron instaladores.
+- Node independiente contra Tauri abierto mediante `npm run dev`: correcto en
+  loopback y en la IP Wi-Fi `192.168.1.130`. HTML/JavaScript completos, tipos y
+  cabeceras correctos, QR visible decodificado igual al URL del listener,
+  autenticación y transferencias con comparación SHA-256 y bytes en disco.
+- Cliente real en una pestaña de pruebas del Edge/WebView2 existente, a 390×844:
+  emparejamiento, selector, descarga a disco, subida, verificación del WAV guardado,
+  decodificación de MP3 mediante `OfflineAudioContext`, sin desbordamiento ni
+  excepciones JavaScript. La pestaña oculta no acredita reproducción audible;
+  no se usó como sustituto de Safari. Para usar una pestaña de pruebas separada
+  en ese motor, el script admite `WINDROP_BROWSER_CDP_PORT=9223`; por defecto
+  espera un Edge de pruebas en 9224. No navegar la ventana principal de Tauri.
+- Repetición tras corregir HTTP 408: **2.147.483.665 bytes en cada dirección**
+  por la IP Wi-Fi, SHA-256 correcto y recepción releída desde disco antes de
+  confirmar. El proceso independiente terminó con `result: passed`; los archivos
+  grandes de prueba se retiraron al terminar.
+- Comprobación final independiente con `curl.exe`: HTML y JavaScript de
+  `http://192.168.1.130:29876/` idénticos por SHA-256 a los recursos del repositorio.
+  El listener final pertenece al `windrop.exe` de este repositorio (PID 4340
+  observado). Solo escucha en esa IPv4: `localhost:29876` no conectó, como se
+  esperaba; loopback se validó en sesiones separadas, sin abrir `0.0.0.0`.
+- Vista previa de `direct-firewall.ps1`: ejecutada, sin reglas equivalentes
+  específicas detectadas ni cambios aplicados. La propuesta exacta es TCP 29876,
+  ejecutable de desarrollo del repositorio, IP `192.168.1.130`, interfaz Wi-Fi,
+  perfil Private y remoto `192.168.1.0/24`. El inventario general sigue indicando
+  el error de lectura de algunos filtros. No hay captura de un descarte del iPhone.
+- Los resultados JSON y capturas están bajo `artifacts/direct-integration/`;
+  el inventario de red está en `artifacts/direct-diagnostics/network.json`.
+  Los artefactos no se guardan en Git y no contienen cookies de sesión.
+
+El CDP utilizado para estas pruebas escucha exclusivamente en `127.0.0.1:9223`,
+habilitado mediante una variable solo en esta sesión de desarrollo. No se añadió
+a la configuración de la aplicación; cerrar y arrancar `npm run dev` sin esa
+variable elimina ese puerto de diagnóstico. La aplicación de desarrollo se
+mantiene abierta. La prueba física de iPhone y la autorización de cualquier
+regla de firewall permanecen separadas de estos resultados locales.
