@@ -41,6 +41,13 @@ en Edge/WebView2 también pasaron. El listener quedó en
 `http://192.168.1.130:29876/`, limitado a Wi-Fi, con invitación renovable desde
 la ventana de `npm run dev`. No se verificó una conexión física desde el iPhone.
 
+Actualización posterior: tras autorización explícita del propietario se creó y
+verificó la regla `WinDrop.Direct.Dev.TCP.29876`, activa solo para Private,
+TCP 29876, el ejecutable de desarrollo actual, Wi-Fi/IP `192.168.1.130` y remotos
+`192.168.1.0/24`. El firewall permanece habilitado; no se cambió el perfil ni el
+router. HTML y JavaScript responden HTTP 200 desde Windows. La confirmación de
+Safari sigue pendiente del usuario. Véase [regla y retirada](DIRECT.md).
+
 ### Cómo separar los fallos desde el iPhone
 
 1. Con Direct iniciado en Wi-Fi, abrir **exactamente**

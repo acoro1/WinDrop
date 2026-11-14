@@ -282,3 +282,34 @@ a la configuración de la aplicación; cerrar y arrancar `npm run dev` sin esa
 variable elimina ese puerto de diagnóstico. La aplicación de desarrollo se
 mantiene abierta. La prueba física de iPhone y la autorización de cualquier
 regla de firewall permanecen separadas de estos resultados locales.
+
+### Firewall aplicado tras autorización explícita (14 de noviembre de 2026)
+
+El propietario autorizó después crear la excepción. Se volvió a comprobar que
+Wi-Fi era Private y que `192.168.1.130:29876` pertenecía al ejecutable de desarrollo
+actual del repositorio. Se inició una única sesión de `npm run dev` porque ya
+no quedaba una instancia activa al retomar.
+
+Se creó y verificó en ActiveStore la regla **WinDrop.Direct.Dev.TCP.29876**,
+nombre visible **WinDrop Direct development TCP 29876 (Private LAN)**:
+
+- Activa, entrada Allow, exclusivamente TCP local 29876 y perfil Private.
+- Ejecutable `C:\Users\amcor\Desktop\WinDrop\src-tauri\target\debug\windrop.exe`.
+- IP local `192.168.1.130`, interfaz Wi-Fi, remoto `192.168.1.0/24`.
+- Edge Traversal bloqueado y estado de la regla OK. Windows representa la
+  subred como `192.168.1.0/255.255.255.0`, equivalente al CIDR autorizado.
+
+No se modificaron reglas ajenas, perfiles de red, router ni otras configuraciones
+de seguridad. El firewall sigue habilitado. HTML y `/client.js` devolvieron HTTP
+200 desde Windows después de aplicar la regla; esto **no confirma Safari físico**.
+El informe de verificación está en
+`artifacts/direct-diagnostics/firewall-apply-result.json`.
+
+Para retirar únicamente esta regla, en PowerShell elevado:
+
+```powershell
+Remove-NetFirewallRule -Name 'WinDrop.Direct.Dev.TCP.29876'
+```
+
+La retirada no se ejecutó. La aplicación permanece abierta y la URL de prueba es
+`http://192.168.1.130:29876/`; para emparejar se necesita el QR/invitación vigente.
