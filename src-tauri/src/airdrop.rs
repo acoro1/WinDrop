@@ -1,6 +1,7 @@
 //! Real AirDrop TLS/HTTP transport and archive handling, independent of radio.
 //! Only Everyone mode: TLS encryption does not authenticate an Apple identity.
 //! This module is not reachable from the UI until a verified AWDL IP path exists.
+#[cfg(feature = "native-experimental")]
 use owly_airdrop::{
     driver::{receiver, sender, tls},
     proto::{
@@ -10,10 +11,15 @@ use owly_airdrop::{
     },
 };
 use serde::Serialize;
-use std::{collections::HashSet, net::SocketAddrV6, path::PathBuf};
+use std::collections::HashSet;
+#[cfg(feature = "native-experimental")]
+use std::{net::SocketAddrV6, path::PathBuf};
+#[cfg(feature = "native-experimental")]
 use tokio::sync::{mpsc, watch};
 
+#[cfg(feature = "native-experimental")]
 pub use receiver::{Receiver, ReceiverEvent, Request};
+#[cfg(feature = "native-experimental")]
 pub use sender::{Event as SendEvent, Payload};
 
 #[derive(Debug, Clone, Serialize)]
@@ -70,6 +76,7 @@ pub fn inspect_files(paths: &[String]) -> Result<Vec<SelectedFile>, String> {
     Ok(out)
 }
 
+#[cfg(feature = "native-experimental")]
 fn crypto() {
     // One process-wide provider. A provider already installed by the host is kept.
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -77,6 +84,7 @@ fn crypto() {
 
 /// Scope is mandatory for a link-local endpoint. Loopback is allowed for local
 /// transport tests, never advertised as an Apple device or a radio transfer.
+#[cfg(feature = "native-experimental")]
 fn validate_endpoint(addr: SocketAddrV6) -> Result<(), String> {
     if addr.ip().is_loopback() {
         return Ok(());
@@ -95,9 +103,11 @@ pub enum SendOutcome {
     Failed(String),
 }
 
+#[cfg(feature = "native-experimental")]
 pub struct AirDropEngine {
     sender: sender::Sender,
 }
+#[cfg(feature = "native-experimental")]
 impl AirDropEngine {
     pub fn new(computer_name: &str, service_id: &str) -> Result<Self, String> {
         crypto();
@@ -174,6 +184,7 @@ impl AirDropEngine {
     }
 }
 
+#[cfg(feature = "native-experimental")]
 pub fn offered_names(offer: &Offer) -> Vec<String> {
     match offer {
         Offer::Files(files) => files.iter().map(|f| f.name.clone()).collect(),
@@ -181,7 +192,7 @@ pub fn offered_names(offer: &Offer) -> Vec<String> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native-experimental"))]
 mod tests {
     use super::*;
     use std::{net::Ipv6Addr, time::Duration};

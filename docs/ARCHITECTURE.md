@@ -90,3 +90,22 @@ los eventos al consentimiento explícito de la UI.
 `owly-awdl` y `owly-airdrop` se fijan por revisión Git y sus versiones
 transitivas por `Cargo.lock`. Se conserva su aviso MIT. No se integra el
 backend Linux ni código GPL de OWL o Wayline. Npcap es externo y opcional.
+# Release candidate additions (1.0.0-rc.1)
+
+Direct now offers a browser upload queue with configurable 1–4 stream admission,
+64 pending operations, aggregate progress and bulk desktop acceptance/cancellation.
+The stored ZIP64 endpoint snapshots explicitly selected shared IDs, streams through
+a bounded channel, handles duplicate names and emits per-original SHA256SUMS.txt.
+Saved ZIP bytes can be verified through the ordinary download confirmation API.
+No multi-download browser permission is assumed. Safari physical validation remains
+pending; Edge and independent-process socket evidence are recorded in FINAL-REPORT.
+
+The official Tauri updater is owned by Rust commands, with serialized checks,
+consent, mandatory signed packages, signed-version binding and an atomic Direct
+admission gate during installation. Distribution configuration is deliberately
+disabled pending a real key and verified existing GitHub repository.
+
+Native's TLS driver is preserved behind the native-experimental Cargo feature
+because of an upstream crypto-bigint timing advisory. Passive diagnostics and
+protocol cores remain in normal builds. Default Windows builds exclude that
+vulnerable crypto dependency. See SECURITY-AUDIT.md for evidence and limitations.

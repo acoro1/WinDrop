@@ -1,0 +1,136 @@
+# Security audit — 1.0.0-rc.1
+
+Scope: local source, Rust HTTP/TLS sockets and disk tests, Tauri/WebView2,
+TypeScript clients, dependency locks, build scripts, NSIS configuration,
+updater integration and proposed GitHub workflows. This is an engineering
+review with bounded regression tests, not a penetration-test certification.
+No third-party systems were attacked. No firewall/Defender/policy changes,
+drivers or trust roots were installed. No distribution private key was created.
+
+## Architecture and trust boundaries
+
+Direct binds one explicitly chosen local IPv4. An interface/subnet check is
+an additional boundary, never authentication. A 256-bit OS-random QR token
+expires after 120 seconds and is consumed on pairing. A separate random
+HttpOnly/SameSite=Strict cookie is hashed in memory, bound to the peer IP,
+expires after approval and can be revoked. Windows approval is required.
+Stopping Direct revokes sessions; inactive transfers/sessions are cleaned up.
+The short comparison code is not an authenticated key exchange over HTTP.
+
+Host must equal the configured literal authority, Origin must match if present,
+cross-site fetches are refused, and mutations need X-WinDrop. No CORS wildcard
+is enabled. CSP forbids frames, objects and external scripts; names/notes use
+textContent. The QR token is in the fragment and removed from browser history.
+Request logs omit query strings, cookies and bodies. Tokens never persist.
+
+Only the locally loaded main Tauri window has core/dialog capability. The
+Safari client is a separate HTTP application, without a remote capability or
+filesystem/shell/updater plugin permissions. Custom IPC commands are reviewed
+local-UI entry points; filesystem paths come from explicit desktop selections.
+Fixed process invocations pass arguments without interpolating browser input.
+
+Uploads use Windows-safe single-component names, desktop approval, free-space
+reservation, a private temporary file and final no-clobber persistence. Blocks
+and disk bytes are independently hashed. Offsets prevent replayed blocks from
+being appended twice. Sources stay open with writes/deletes denied on Windows.
+No preview conversion is performed. ZIP uses the maintained zip crate in Stored
+mode, ZIP64, 128 KiB reads and a four-item channel; its manifest holds original
+SHA-256 values and its own streamed bytes are hashed for saved-ZIP verification.
+
+## Findings, treatment and limits of evidence
+
+| ID | Severity / type | Evidence and treatment |
+| --- | --- | --- |
+| DEP-01 | High, upstream memory-safety advisory | RustSec RUSTSEC-2026-0384 / CVE-2026-115567 identified Tokio 1.54.0 in the initial dependency graph. Updated only Tokio to patched 1.54.1. The later audit no longer reports it; all socket/runtime tests pass. No local memory-corruption exploit was attempted. |
+| DEP-02 | High conservative release blocker for Native; upstream crypto timing advisory | RUSTSEC-2026-0387 affects crypto-bigint 0.5.5 via Owly → p256. Preserved Native TLS behind native-experimental; normal Windows graph contains no crypto-bigint. Full audit still reports it. Do not distribute experimental-feature builds until upstream is fixed. No claim of demonstrated secret recovery. |
+| RES-01 | Medium, authenticated resource-exhaustion risk from code review | Final disk verification previously bypassed stream admission. It now needs the same semaphore before entering the blocking worker. Regression exhausts permits and observes HTTP 429 without moving the file into verifying; retry succeeds after permits return. Baseline exploit was not separately executed. |
+| RES-02 | Medium, stalled-reader cancellation risk from code review | Unbounded blocking_send could retain a stream/worker when a peer stopped consuming. Individual and ZIP writers now select cancellation and a 30-second send deadline. Real-socket regression holds an unread 32 MiB response, cancels it and obtains all permits within two seconds. |
+| FS-01 | Medium, local namespace-race hardening; not a demonstrated remote exploit | Sources use OPEN_REPARSE_POINT and validate the opened handle. Destinations/ancestors reject symlinks/junction/reparse attributes at configuration, start, acceptance and commit. No-clobber race tests preserve the first file. These checks do not provide a fully handle-relative sandbox against a hostile local user changing directory ancestors between checks. |
+| APP-01 | Reliability defect, reproduced on application startup | Official updater registration without a configuration object caused startup panic. Added explicit disabled configuration (empty key/endpoints); application opens, reports unconfigured and refuses installation. No signature verification bypass was introduced. |
+| UPD-01 | Downgrade defense, preventive configuration | Strictly-newer SemVer comparator plus requireSignedVersion=true bind signed artifact version to the advertised version. Real signed upgrade/adversarial-package tests are pending. New CLI signatures must include the version trusted comment. |
+
+No critical remotely exploitable vulnerability was reproduced in Direct.
+This is not proof none exists. Code-review risks above are distinguished from
+confirmed upstream advisories and reproduced functional defects.
+
+## Regression evidence
+
+Rust tests cover unauthorized access, forged/expired/revoked sessions, consumed
+invitations, approval/rejection, cross-device transfer IDs, malicious Host and
+Origin, filename traversal/ADS/reserved names, no-clobber races, corrupt/replayed
+blocks, verified resume, cancellation, empty files, ranges, disconnects, storage
+limits, operation admission, streaming, TLS trust rejection and explicit trust.
+Additional cases cover 2/5/10/20-file ZIPs, duplicate/reserved ZIP names, final
+verification admission, stalled-reader cancellation and update/offer exclusion.
+
+Independent Rust-server/Node-client processes verify 74 bidirectional file
+transfers across 2/5/10/20-file batches, SHA-256 and actual disk bytes, plus five
+authorization/Host/Origin/cancellation checks. Host manipulation uses node:http
+explicitly because fetch may normalize Host. Real WebView2/Edge integration
+tests cover the generated QR, saved originals, upload/rejection/cancellation,
+audio decoder, themes, notifications and actual invitation expiry. They do not
+establish physical Safari compatibility. See FINAL-REPORT for final counts.
+
+## Dependencies, licenses and build pipeline
+
+The full RustSec report retains the Native advisory and Linux-only glib
+unsoundness notice. Default Windows metadata excludes both. The informational
+rustls-pemfile unmaintained notice remains through axum-server; it is not a
+confirmed vulnerability. proc-macro-error is outside the Windows graph. No
+advisory was globally ignored. audit-production.mjs fails on vulnerability or
+unsoundness in the resolved Windows default graph, including build/test tooling.
+npm audit reported zero known vulnerabilities during this execution.
+
+DEPENDENCIES.json inventories 339 Rust/direct-NPM packages. License generation
+collected 599 texts with no missing files, deduplicating identical texts while
+retaining notices. Nine missing packaged notices were recovered from upstream
+revisions or Mozilla; provenance is committed. MIT/Apache/BSD/ISC/Zlib/Unicode
+and other notices are retained. MPL-covered dependencies remain unmodified and
+their exact-version source downloads are identified in the bundled notices.
+This inventory is not a legal opinion or a complete binary SBOM.
+
+Owly is pinned to MIT revision 6f2e8ea99aed0687558d78a1dd49154ab3a5fa76. GPL OWL
+reference code is not copied/linked. Npcap is optional and not redistributed.
+Actions have minimal permissions; signing secrets appear only in the manual
+protected release job, not PR validation. It creates a draft. Actions referenced
+by version tags should be reviewed/pinned to immutable commits before production
+deployment. No workflow was run on GitHub because no remote was configured.
+
+## Residual risks and unverified areas
+
+- **HTTP interception/modification remains high impact** on a hostile LAN.
+  HTTP is explicitly opt-in, with prominent warnings. QR and SHA-256 cannot
+  authenticate the downloaded HTTP JavaScript. Use trusted HTTPS for sensitive
+  data. No home-grown cryptography or certificate-check bypass was added.
+- HTTPS is supported with a caller-provided, already-trusted certificate; local
+  TLS tests do not establish a trusted Safari deployment. Web Crypto needs a
+  secure context, so it is not a solution for untrusted HTTP-delivered code.
+- Request admission is 32, stream admission is configurable 1–4, metadata has
+  caps and uploads use 4 MiB blocks. This is not a general connection-level DoS
+  firewall. An on-subnet attacker can consume sockets, request bodies or quotas;
+  no exhaustive sustained-flood or system-wide memory/disk exhaustion was run.
+- Destination checks are path based. A malicious local account controlling
+  destination ancestors or application data is outside a strong sandbox claim.
+  Incomplete-file cleanup after forced process termination needs further work;
+  normal cancellation/disconnection cleanup is tested.
+- Signed-package corruption/wrong-key/download-interruption and real N → N+1
+  tests are pending. No signed distribution or stable publication is approved.
+- A current-user NSIS install/uninstall and installed-app startup were tested in
+  a test-owned directory, with preferences and a received sentinel preserved.
+  First-time WebView2 bootstrap, interactive wizard, signed upgrade and installed
+  firewall rule application remain unverified. Authenticode is absent.
+- Physical Safari batch/ZIP and Native AWDL radio transfers remain unverified.
+
+## Primary references
+
+- [Official Tauri updater and signing](https://v2.tauri.app/plugin/updater/)
+- [Updater implementation](https://github.com/tauri-apps/plugins-workspace/tree/v2/plugins/updater)
+- [Tokio advisory fix](https://github.com/tokio-rs/tokio/pull/8692)
+- [RustCrypto advisory fix](https://github.com/RustCrypto/crypto-bigint/pull/1365)
+- [Web Crypto secure-context requirement](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/subtle)
+- [Apple: ZIP files on iPhone/iPad](https://support.apple.com/en-gb/102532)
+- [Apple: Safari downloads](https://support.apple.com/guide/iphone/find-your-downloaded-files-on-iphone-iphc9cd7266c/ios)
+
+Apple documents file downloads and ZIP extraction, but does not guarantee a
+web application's automatic multi-download flow. This implementation uses one
+explicit ZIP download; its physical Safari behavior still requires testing.

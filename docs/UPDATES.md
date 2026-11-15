@@ -1,0 +1,63 @@
+# Signed updates
+
+The Rust backend registers tauri-plugin-updater 2.14.1. Two application commands
+own checks/installations; no arbitrary URL is accepted from the frontend.
+The LAN browser has no Tauri privileges. Official plugin signature verification
+remains mandatory. WinDrop requires HTTPS endpoints and advertised package URLs,
+explicitly compares SemVer using a strictly-newer comparator, and enables
+requireSignedVersion to reject an older signed artifact advertised as newer.
+
+Checks run three seconds after UI startup, every six hours and manually in
+Settings → About. An async backend mutex serializes checks/installs. Queries,
+including failures, are throttled for 15 minutes per process. Network errors
+never prevent transfers. Notes render as text. UI shows bytes, signature
+verification and installation/error states. The download-finished event occurs
+before signature verification; installation is shown only after verification.
+
+Installation requires a user click and explicit confirmation. Under Direct's
+state lock, begin_update refuses all nonterminal transfers and marks installation
+in progress. Handlers recheck this gate under the lock when inserting offers.
+After verified download, Direct stops and revokes sessions. Errors release the
+gate. Official Windows installation may close/reopen WinDrop; Windows itself is
+never restarted. The official plugin buffers the installer in memory, separately
+from the bounded streaming used for transferred files.
+
+## Current state and key custody
+
+Base configuration disables updater artifacts and supplies no endpoint/fake key.
+This is fail-closed preparation, not a verified updatable release. The checkout
+had no remote and no signing-key environment variables. No private keys were
+searched for, generated as distribution keys or printed.
+
+1. The maintainer generates a real key with npx tauri signer generate, using an
+   output path OUTSIDE this repository/artifacts/installer. Protect its password
+   and keep an encrypted offline recovery copy.
+2. Protect TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD in
+   a restricted CI release environment. Never expose them to pull-request jobs.
+3. Set WINDROP_UPDATE_PUBLIC_KEY to the real public key and GITHUB_REPOSITORY
+   to the verified existing owner/repository.
+4. Run node scripts/prepare-release.mjs. It refuses missing key configuration
+   and writes public-only artifacts/tauri.release.json.
+5. Build with npm run build -- --ci --bundles nsis --config artifacts/tauri.release.json.
+6. Attach the real installer/signature and latest.json generated from the actual
+   version, date, notes, windows-x86_64 target, HTTPS asset URL and Tauri signature.
+   Verify the signature using the public key and download links anonymously.
+
+Tauri update signatures and Windows Authenticode are distinct. The former
+authenticate updates, while the latter identify the executable publisher.
+Losing/changing a key can strand installed clients; plan a signed rotation.
+Never weaken verification to recover from missing keys.
+
+GitHub releases/latest excludes prereleases. Test rc builds with an explicit
+test manifest endpoint before promoting a stable version. A private repository
+requires authenticated assets: never embed a GitHub PAT in installed clients.
+Use an appropriate public signed distribution endpoint or separately designed
+authentication. Do not change repository visibility to bypass this requirement.
+
+## Validation still required
+
+Direct's active-transfer gate and rejection of new offers are regression-tested.
+The plugin compiles and its unconfigured state is visible. Still pending:
+signed N → N+1 install/reopen, current/newer/older server fixtures, unreachable
+GitHub, interrupted download, wrong signature, modified package, installed
+endpoint detection and preference retention. No real update was installed here.

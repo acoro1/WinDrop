@@ -37,9 +37,38 @@ pub fn open_shared(path: &Path) -> io::Result<File> {
             return Err(io::Error::other("No se comparten reparse points"));
         }
         // Keep this handle open: deny writes/deletes while the source is offered.
-        options.share_mode(1);
+        options.share_mode(1).custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
     }
-    options.open(path)
+    let file = options.open(path)?;
+    let opened = file.metadata()?;
+    if !opened.is_file() {
+        return Err(io::Error::other("Archivo no regular"));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if opened.file_attributes() & 0x400 != 0 {
+            return Err(io::Error::other("Reparse point rechazado tras abrir"));
+        }
+    }
+    Ok(file)
+}
+/// Reject reparse points in the selected destination and its ancestors.
+pub fn validate_directory(path: &Path) -> io::Result<()> {
+    for ancestor in path.ancestors() {
+        let meta = std::fs::symlink_metadata(ancestor)?;
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err(io::Error::other("Destino enlazado o no regular"));
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(io::Error::other("Junction/reparse point en el destino"));
+            }
+        }
+    }
+    Ok(())
 }
 pub fn hash_file(file: &File) -> io::Result<String> {
     let mut hasher = Sha256::new();

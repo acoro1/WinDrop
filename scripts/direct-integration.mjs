@@ -18,7 +18,7 @@ async function connect(port,match){
   await call('Runtime.enable');await call('Page.enable');
   return {call,evaluate,errors,close:()=>socket.close(),invoke:(name,args={})=>evaluate(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(name)},${JSON.stringify(args)})`)};
 }
-const desktop=await connect(9223,p=>p.type==='page'&&p.url.startsWith('http://localhost:1420/'));
+const desktop=await connect(Number(process.env.WINDROP_CDP_PORT||9223),p=>p.type==='page'&&p.url.startsWith(process.env.WINDROP_APP_ORIGIN||'http://localhost:1420/'));
 const folder=resolve('artifacts/direct-integration');await mkdir(folder,{recursive:true});
 const received=join(folder,`received-${Date.now()}`);await mkdir(received,{recursive:true});
 let originalSettings;let browser;let started=false;

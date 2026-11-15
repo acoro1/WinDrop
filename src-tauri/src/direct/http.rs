@@ -38,6 +38,8 @@ pub(super) fn router(state: DirectTransport) -> Router {
         .route("/api/downloads/{id}", axum::routing::delete(cancel))
         .route("/api/downloads/{id}/verify", post(verify_download))
         .route("/download/{id}", get(download))
+        .route("/api/bundles", post(super::bundle::prepare))
+        .route("/bundle/{id}", get(super::bundle::download))
         .layer(DefaultBodyLimit::max(files::BLOCK_SIZE))
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
@@ -81,6 +83,7 @@ async fn guard(
             .unwrap_or("");
         let expected = c.origin.split_once("://").map(|(_, h)| h).unwrap_or("");
         c.running
+            && !c.updating
             && same_subnet
             && host == expected
             && req
@@ -151,7 +154,7 @@ async fn guard(
     }
     response
 }
-fn auth(
+pub(super) fn auth(
     s: &DirectTransport,
     h: &HeaderMap,
     ip: SocketAddr,
@@ -170,6 +173,12 @@ fn auth(
     }
     let hash = files::digest(token.as_bytes());
     let mut c = s.lock();
+    if c.updating {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));
+    }
+    if c.updating {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));
+    }
     let d = c
         .devices
         .values()
@@ -182,7 +191,7 @@ fn auth(
     c.last_activity = now();
     Ok(id)
 }
-fn owned(s: &DirectTransport, id: &str, peer: &str) -> Result<(), ApiError> {
+pub(super) fn owned(s: &DirectTransport, id: &str, peer: &str) -> Result<(), ApiError> {
     if s.lock()
         .transfers
         .get(id)
@@ -206,6 +215,9 @@ async fn pair(
     let secret = files::random_id().map_err(|_| bad("Aleatoriedad no disponible"))?;
     let id = files::random_id().map_err(|_| bad("Aleatoriedad no disponible"))?;
     let mut c = s.lock();
+    if c.updating {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));
+    }
     if c.attempts.len() >= 64 && !c.attempts.contains_key(&ip.ip().to_string()) {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
@@ -286,7 +298,7 @@ async fn state_view(
         .ok_or((StatusCode::UNAUTHORIZED, "Sesión revocada"))?;
     let approved = d.phase == "approved";
     Ok(Json(
-        serde_json::json!({"device":d,"secure":c.origin.starts_with("https:"),"blockSize":files::BLOCK_SIZE,
+        serde_json::json!({"device":d,"secure":c.origin.starts_with("https:"),"blockSize":files::BLOCK_SIZE,"concurrency":c.settings.concurrency,
         "files":if approved {c.sources.values().map(|v|v.info.clone()).collect::<Vec<_>>()}else{vec![]},
         "transfers":if approved {c.transfers.values().filter(|t|t.info.peer_id==peer).map(|t|t.info.clone()).collect::<Vec<_>>()}else{vec![]}}),
     ))
@@ -308,11 +320,14 @@ async fn offer(
         return Err(bad("Tamaño no representable por el navegador"));
     }
     let mut c = s.lock();
+    if c.updating {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));
+    }
     if c.transfers
         .values()
         .filter(|e| !terminal(&e.info.phase))
         .count()
-        >= 16
+        >= 64
     {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
@@ -353,6 +368,7 @@ async fn offer(
             info: info.clone(),
             cancel: CancellationToken::new(),
             file_id: None,
+            bundle: vec![],
         },
     );
     DirectTransport::log(
@@ -414,12 +430,18 @@ async fn block(
         .and_then(|h| h.to_str().ok())
         .ok_or(bad("Falta SHA-256 del bloque"))?
         .to_string();
-    let permit = s.0.streams.clone().try_acquire_owned().map_err(|_| {
-        (
-            StatusCode::TOO_MANY_REQUESTS,
-            "Cuatro flujos ocupados; reintenta",
-        )
-    })?;
+    let permit =
+        s.0.streams
+            .lock()
+            .unwrap()
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| {
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "Cuatro flujos ocupados; reintenta",
+                )
+            })?;
     tokio::task::spawn_blocking(move || {
         let _permit=permit;
         if body.is_empty() || files::digest(&body)!=expected { return Err(bad("Bloque vacío o SHA-256 incorrecto")); }
@@ -457,9 +479,20 @@ async fn complete(
 ) -> Result<Json<Transfer>, ApiError> {
     let peer = auth(&s, &h, ip, true)?;
     owned(&s, &id, &peer)?;
+    let permit =
+        s.0.streams
+            .lock()
+            .unwrap()
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "Flujos ocupados; reintenta"))?;
     tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let (upload, cancel) = {
             let mut c = s.lock();
+            if c.updating {
+                return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));
+            }
             let entry = c
                 .transfers
                 .get(&id)
@@ -508,6 +541,9 @@ async fn complete(
             Some(files::hex(&hash.finalize()))
         });
         let mut c = s.lock();
+        if c.updating {
+            return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));
+        }
         let e = c
             .transfers
             .get(&id)
@@ -529,6 +565,11 @@ async fn complete(
             ));
         }
         let target = u.target.clone();
+        if files::validate_directory(target.parent().ok_or(bad("Destino inválido"))?).is_err() {
+            drop(u);
+            s.cancel_locked(&mut c, &id, "failed");
+            return Err(bad("Destino modificado; recepción descartada"));
+        }
         let file = u.file.take().ok_or(bad("Archivo ya cerrado"))?;
         match file.persist_noclobber(target) {
             Ok(_) => {}
@@ -588,6 +629,9 @@ async fn accept_download(
     let peer = auth(&s, &h, ip, true)?;
     let id = files::random_id().map_err(|_| bad("Aleatoriedad no disponible"))?;
     let mut c = s.lock();
+    if c.updating {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));
+    }
     let f = &c
         .sources
         .get(&input.file_id)
@@ -612,7 +656,7 @@ async fn accept_download(
         .values()
         .filter(|e| !terminal(&e.info.phase))
         .count()
-        >= 16
+        >= 64
     {
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
@@ -625,6 +669,7 @@ async fn accept_download(
             info: info.clone(),
             cancel: CancellationToken::new(),
             file_id: Some(input.file_id),
+            bundle: vec![],
         },
     );
     Ok(Json(info))
@@ -664,6 +709,8 @@ async fn download(
     )?;
     let permit =
         s.0.streams
+            .lock()
+            .unwrap()
             .clone()
             .try_acquire_owned()
             .map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "Cuatro flujos ocupados"))?;
@@ -683,20 +730,26 @@ async fn download(
             let mut buf = vec![0; ((end - offset).min(128 * 1024)) as usize];
             match files::read_at(&source, &mut buf, offset) {
                 Ok(0) => {
-                    let _ = tx.blocking_send(Err(std::io::Error::other("Fuente truncada")));
+                    let _ = tx.try_send(Err(std::io::Error::other("Fuente truncada")));
                     failed = true;
                     break;
                 }
                 Ok(n) => {
                     buf.truncate(n);
-                    if tx.blocking_send(Ok(Bytes::from(buf))).is_err() {
+                    let sent = tokio::runtime::Handle::current().block_on(async {
+                        tokio::select! {
+                            _ = token.cancelled() => false,
+                            result = tokio::time::timeout(Duration::from_secs(30),tx.send(Ok(Bytes::from(buf)))) => matches!(result,Ok(Ok(())))
+                        }
+                    });
+                    if !sent {
                         failed = true;
                         break;
                     }
                     offset += n as u64;
                 }
                 Err(e) => {
-                    let _ = tx.blocking_send(Err(e));
+                    let _ = tx.try_send(Err(e));
                     failed = true;
                     break;
                 }
@@ -711,7 +764,7 @@ async fn download(
             }
         }
         if token.is_cancelled() {
-            let _ = tx.blocking_send(Err(std::io::Error::other("Cancelada")));
+            let _ = tx.try_send(Err(std::io::Error::other("Cancelada")));
         }
         let mut c = this.lock();
         if let Some(t) = c.transfers.get_mut(&tid) {
@@ -821,6 +874,9 @@ async fn verify_download(
     let peer = auth(&s, &h, ip, true)?;
     owned(&s, &id, &peer)?;
     let mut c = s.lock();
+    if c.updating {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));
+    }
     let t = c
         .transfers
         .get_mut(&id)

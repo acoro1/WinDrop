@@ -4,6 +4,230 @@ use reqwest::{Client, Response, StatusCode};
 use serde_json::{json, Value};
 use sha2::Digest;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stalled_reader_cancel_releases_stream_permit() {
+    let f = Fixture::new().await;
+    let (_, cookie) = f.approved().await;
+    let path = f.dir.path().join("stalled.bin");
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(32 * 1024 * 1024)
+        .unwrap();
+    f.s.share(vec![path.to_string_lossy().into_owned()])
+        .unwrap();
+    let file = f.s.snapshot().unwrap().files[0].id.clone();
+    let t: Transfer = f
+        .client
+        .post(format!("{}/api/downloads", f.url))
+        .header("cookie", &cookie)
+        .header("x-windrop", "1")
+        .json(&json!({"fileId":file}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let _held = f
+        .client
+        .get(format!("{}/download/{}", f.url, t.id))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    f.s.cancel(&t.id).unwrap();
+    let streams = f.s.0.streams.lock().unwrap().clone();
+    let permits = tokio::time::timeout(Duration::from_secs(2), streams.acquire_many_owned(2))
+        .await
+        .unwrap()
+        .unwrap();
+    drop(permits);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zip_collision_names_preserve_originals_and_reserved_manifest() {
+    let f = Fixture::new().await;
+    let (_, cookie) = f.approved().await;
+    let mut paths = vec![];
+    for (folder, name, data) in [
+        ("one", "same.wav", b"aaa".as_slice()),
+        ("two", "same.wav", b"bbb".as_slice()),
+        ("three", "SHA256SUMS.txt", b"user file".as_slice()),
+    ] {
+        let dir = f.dir.path().join(folder);
+        std::fs::create_dir(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, data).unwrap();
+        paths.push(p.to_string_lossy().into_owned());
+    }
+    f.s.share(paths).unwrap();
+    let ids: Vec<_> =
+        f.s.snapshot()
+            .unwrap()
+            .files
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
+    let t: Transfer = f
+        .client
+        .post(format!("{}/api/bundles", f.url))
+        .header("cookie", &cookie)
+        .header("x-windrop", "1")
+        .json(&json!({"fileIds":ids}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let data = f
+        .client
+        .get(format!("{}/bundle/{}", f.url, t.id))
+        .header("cookie", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(data)).unwrap();
+    assert_eq!(zip.len(), 4);
+    for name in [
+        "same.wav",
+        "same (1).wav",
+        "SHA256SUMS (1).txt",
+        "SHA256SUMS.txt",
+    ] {
+        assert!(zip.by_name(name).is_ok(), "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn batches_zip_originals_duplicates_and_verified_archive() {
+    for count in [2, 5, 10, 20] {
+        let f = Fixture::new().await;
+        let (_, cookie) = f.approved().await;
+        let mut paths = vec![];
+        for i in 0..count {
+            let path = f.dir.path().join(format!("original-{i}.wav"));
+            std::fs::write(&path, vec![i as u8; i * 97]).unwrap();
+            paths.push(path.to_string_lossy().to_string());
+            let id = f
+                .offer(&cookie, &format!("incoming-{i}.flp"), (i * 97) as u64)
+                .await;
+            f.s.receive(&id, true).unwrap();
+            if i > 0 {
+                assert_eq!(
+                    f.block(&cookie, &id, 0, vec![i as u8; i * 97], None)
+                        .await
+                        .status(),
+                    StatusCode::OK
+                );
+            }
+            assert_eq!(
+                f.complete(&cookie, &id, &files::digest(&vec![i as u8; i * 97]))
+                    .await
+                    .status(),
+                StatusCode::OK
+            );
+        }
+        f.s.share(paths).unwrap();
+        let ids: Vec<_> =
+            f.s.snapshot()
+                .unwrap()
+                .files
+                .iter()
+                .map(|v| v.id.clone())
+                .collect();
+        let r = f
+            .client
+            .post(format!("{}/api/bundles", f.url))
+            .header("cookie", &cookie)
+            .header("x-windrop", "1")
+            .json(&json!({"fileIds":ids}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let t: Transfer = r.json().await.unwrap();
+        let data = f
+            .client
+            .get(format!("{}/bundle/{}", f.url, t.id))
+            .header("cookie", &cookie)
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&data)).unwrap();
+        assert_eq!(zip.len(), count + 1);
+        for i in 0..count {
+            use std::io::Read;
+            let mut bytes = vec![];
+            zip.by_name(&format!("original-{i}.wav"))
+                .unwrap()
+                .read_to_end(&mut bytes)
+                .unwrap();
+            assert_eq!(bytes, vec![i as u8; i * 97]);
+        }
+        assert!(zip.by_name("SHA256SUMS.txt").is_ok());
+        // Await stream worker state publication before confirming the saved ZIP.
+        for _ in 0..100 {
+            if f.s.lock().transfers[&t.id].info.sha256.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let r = f
+            .client
+            .post(format!("{}/api/downloads/{}/verify", f.url, t.id))
+            .header("cookie", &cookie)
+            .header("x-windrop", "1")
+            .json(&json!({"sha256":files::digest(&data)}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn final_verification_respects_stream_limit_and_update_excludes_offers() {
+    let f = Fixture::new().await;
+    let (_, cookie) = f.approved().await;
+    let id = f.offer(&cookie, "empty.wav", 0).await;
+    f.s.receive(&id, true).unwrap();
+    let semaphore = f.s.0.streams.lock().unwrap().clone();
+    let permits = semaphore.clone().acquire_many_owned(2).await.unwrap();
+    assert_eq!(
+        f.complete(&cookie, &id, &files::digest(b"")).await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(f.s.lock().transfers[&id].info.phase, "ready");
+    assert!(f.s.begin_update().is_err());
+    drop(permits);
+    assert_eq!(
+        f.complete(&cookie, &id, &files::digest(b"")).await.status(),
+        StatusCode::OK
+    );
+    f.s.begin_update().unwrap();
+    assert_eq!(
+        f.client
+            .post(format!("{}/api/uploads", f.url))
+            .header("cookie", &cookie)
+            .header("x-windrop", "1")
+            .json(&json!({"name":"late.bin","size":0}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    f.s.end_update();
+}
+
 struct Fixture {
     s: DirectTransport,
     dir: tempfile::TempDir,
@@ -890,7 +1114,7 @@ async fn session_operation_rate_and_storage_limits_and_server_shutdown() {
             .status(),
         StatusCode::TOO_MANY_REQUESTS
     );
-    for index in 0..16 {
+    for index in 0..64 {
         f.offer(&cookie, &format!("request-{index}.bin"), 1).await;
     }
     assert_eq!(

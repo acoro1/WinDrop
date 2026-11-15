@@ -6,3 +6,10 @@ src-tauri/target/
 .idea/
 .vscode/
 artifacts/
+*.key
+*.pfx
+*.p12
+*.pem
+*.sig
+.env.*
+!.env.example

@@ -1,0 +1,49 @@
+# Installation and removal
+
+Target: Windows 10/11 x64 with WebView2. NSIS installs for the current user and
+bootstraps WebView2 when missing; Microsoft's bootstrapper may need Internet.
+Direct requires no Npcap, drivers, Node.js, Rust, Vite or VS Code after installation.
+
+The candidate is not published as stable. Obtain the local installer/hash from
+[FINAL-REPORT.md](FINAL-REPORT.md), and verify with Get-FileHash -Algorithm SHA256.
+It lacks Authenticode signing. Do not disable SmartScreen or Defender.
+Launch the installer, follow its wizard, then run WinDrop without administrator
+privileges. Settings/history live in Tauri's per-user application data directory
+under org.windrop.desktop; received files live in the selected destination
+(initially Downloads/WinDrop). They are separate from application binaries.
+
+Uninstall through Windows Settings → Apps. Received personal files must remain.
+This execution installed the candidate into a test-owned artifacts directory,
+checked six payload/resources and two shortcuts, opened the installed executable
+with Vite blocked, and uninstalled that copy. Three existing configuration/history
+files retained their hashes and a test received file remained unchanged. No
+previous registered installation or shortcut was replaced. The interactive
+wizard, first-time WebView2 download and version-to-version upgrade still need
+validation. Back up configuration before testing upgrades.
+
+## Firewall
+
+No rule is modified automatically. The old development rule points to debug and
+is not reused for installed WinDrop. scripts/installed-firewall.ps1 previews a
+rule for an explicitly supplied installed windrop.exe, actual local IPv4 and
+fixed port. It limits TCP to Private, selected interface/address and local subnet,
+blocks edge traversal and derives an executable-specific WinDrop rule name.
+
+~~~powershell
+# Read-only preview. Substitute real installed exe and actual LAN IPv4.
+.\scripts\installed-firewall.ps1 -Executable '<installed windrop.exe>' -Address '<LAN IPv4>'
+~~~
+
+Only after explicit owner authorization may an elevated PowerShell repeat with
+-Apply. Use -Remove -Apply to remove the matching WinDrop-owned rule. Existing
+rules are never overwritten; removal verifies its executable/ownership. Network
+profiles, unrelated rules, router ports and firewall state are never changed.
+No installed firewall rule was actually applied in this task.
+
+## HTTPS
+
+Stop Direct, configure PEM certificate/key and optionally its DNS hostname, then
+start it. The certificate must already be trusted by Safari and cover the IP/name.
+DNS must resolve only to the chosen IPv4. Do not publish certificate private
+keys. WinDrop never installs roots or disables TLS checks. HTTP requires explicit
+consent and remains vulnerable to network interception and modification.

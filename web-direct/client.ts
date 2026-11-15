@@ -1,9 +1,10 @@
+import { BatchQueue, batchProgress } from '../shared/batch';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { mountTheme, presentation, toast, TransferTracker, formatBytes } from '../shared/ui';
 
 type Transfer = { id:string; name:string; size:number; done:number; phase:string; direction:string; sha256:string|null; bytesPerSecond:number; etaSeconds:number|null };
 type Shared = { id:string; name:string; size:number; sha256:string; mediaType:string };
-type RemoteState = { device:{ id:string; name:string; code:string; phase:string }; secure:boolean; blockSize:number; files:Shared[]; transfers:Transfer[] };
+type RemoteState = { device:{ id:string; name:string; code:string; phase:string }; secure:boolean; blockSize:number; concurrency:number; files:Shared[]; transfers:Transfer[] };
 const el = (id:string) => document.getElementById(id)!;
 mountTheme(el('mobile-theme') as HTMLSelectElement);
 const tracker=new TransferTracker();
@@ -19,6 +20,13 @@ const prepared = new Map<string,string>();
 const verifying = new Set<string>();
 const jobs = new Map<string,{file:File; controller:AbortController; stopped:boolean; cancelled?:boolean; running:boolean; row:HTMLElement; text:HTMLElement; progress:HTMLProgressElement}>();
 const cleanedJobs=new Set<string>();
+const queue=new BatchQueue(()=>remote?.concurrency||2);
+const queued=new Set<string>();
+let batchIds=new Set<string>(), batchNotified=false;
+async function runUpload(id:string){
+  if(queued.has(id))return;queued.add(id);
+  try{await queue.run(async()=>{if(!jobs.get(id)?.stopped)await runUploadNow(id);});}finally{queued.delete(id);}
+}
 
 // A dropped Wi-Fi connection must not leave Safari waiting without an end.
 async function request<T>(path:string, options:RequestInit={}):Promise<T>{
@@ -42,6 +50,7 @@ function button(text:string,action:()=>void|Promise<void>){const b=document.crea
 function detail(text:string){const p=document.createElement('small');p.textContent=text;return p;}
 function showFiles(files:Shared[]){
   const key=JSON.stringify(files);if(key===lastFiles)return;lastFiles=key;el('files').replaceChildren();
+  el('zip-prepare').hidden=!files.length;
   if(!files.length)el('files').textContent='El PC todavía no ha compartido archivos.';
   for(const file of files){
     const row=document.createElement('article');const name=document.createElement('strong');name.textContent=file.name;
@@ -60,6 +69,10 @@ function showFiles(files:Shared[]){
   }
 }
 function showTransfers(transfers:Transfer[]){
+  const batch=transfers.filter(t=>batchIds.has(t.id)), summary=batchProgress(batch);
+  (el('batch-progress') as HTMLProgressElement).value=summary.percent;
+  el('batch-status').textContent=batch.length?batch.length+' archivos · '+summary.completed+' completados · '+summary.pending+' pendientes · '+summary.failed+' fallidos/cancelados · '+size(summary.done)+' / '+size(summary.total):'';
+  if(summary.finished&&!batchNotified){batchNotified=true;toast('Lote finalizado',summary.completed+' completados · '+summary.failed+' fallidos/cancelados');}
   // Keep active file selectors intact while the person is choosing a saved file.
   for(const t of transfers){
     let row=document.getElementById(`transfer-${t.id}`);
@@ -68,9 +81,10 @@ function showTransfers(transfers:Transfer[]){
       if(t.direction==='outgoing'){
         const input=document.createElement('input');input.type='file';input.setAttribute('aria-label',`Verificar archivo guardado ${t.name}`);
         input.onchange=async()=>{const file=input.files?.[0];if(!file)return;verifying.add(t.id);try{
-          if(file.size!==t.size)throw new Error('El tamaño del archivo guardado no coincide');
+          const current=remote?.transfers.find(x=>x.id===t.id)||t;
+          if(file.size!==current.size)throw new Error('El tamaño del archivo guardado no coincide');
           const h=sha256.create();for(let offset=0;offset<file.size;offset+=4*1024*1024){h.update(new Uint8Array(await file.slice(offset,offset+4*1024*1024).arrayBuffer()));message(`Verificando ${file.name}: ${size(offset)} / ${size(file.size)}`);}
-          const digest=hex(h.digest());if(digest!==t.sha256)throw new Error('SHA-256 distinto: el archivo no es idéntico');
+          const digest=hex(h.digest());if(digest!==current.sha256)throw new Error('SHA-256 distinto: el archivo no es idéntico');
           await api(`/api/downloads/${t.id}/verify`,'POST',{sha256:digest});message(`${file.name}: identidad binaria SHA-256 confirmada`);
         }catch(e){message(String(e));}finally{verifying.delete(t.id);}};
         const l=document.createElement('label');l.textContent='Verificar archivo descargado ';l.append(input);row.append(l);
@@ -110,7 +124,7 @@ el('connect').onclick=async()=>{
     invitation='';el('code').textContent=d.code;(el('connect') as HTMLButtonElement).disabled=true;await refresh();
   }catch(e){message(String(e));connect.disabled=false;}
 };
-async function runUpload(id:string){
+async function runUploadNow(id:string){
   const job=jobs.get(id)!;if(job.running)return;job.running=true;job.stopped=false;job.controller=new AbortController();
   const signal=job.controller.signal;
   try{
@@ -141,14 +155,17 @@ async function runUpload(id:string){
 }
 el('send').onclick=async()=>{
   const files=(el('uploads') as HTMLInputElement).files;if(!files?.length)return;const selected=Array.from(files);
+  if(selected.length>64){message('Máximo 64 archivos por lote.');return;}
+  if([...batchIds].some(id=>!remote?.transfers.find(t=>t.id===id)||!presentation(remote!.transfers.find(t=>t.id===id)!).terminal)){message('Finaliza o cancela el lote actual.');return;}
+  batchIds=new Set();batchNotified=false;
   const b=el('send') as HTMLButtonElement;b.disabled=true;
-  try{for(const file of selected){
+  try{for(const file of selected){try{
     const t=await api<Transfer>('/api/uploads','POST',{name:file.name,size:file.size});
     const row=document.createElement('article');const title=document.createElement('strong');title.textContent=file.name;const text=detail('Solicitud enviada');const progress=document.createElement('progress');progress.max=1;progress.value=0;
-    const job={file,controller:new AbortController(),stopped:false,cancelled:false,running:false,row,text,progress};jobs.set(t.id,job);
-    row.append(title,text,progress,button('Pausar',()=>{job.stopped=true;job.controller.abort();}),button('Reanudar',()=>runUpload(t.id)),button('Cancelar y borrar temporal',async()=>{job.stopped=true;job.controller.abort();try{await api(`/api/uploads/${t.id}`,'DELETE');job.cancelled=true;text.textContent='Cancelada';await refresh();}catch(e){job.cancelled=false;text.textContent='Cancelación no confirmada. Reintenta cuando vuelva la conexión.';throw e;}}));
+    const job={file,controller:new AbortController(),stopped:false,cancelled:false,running:false,row,text,progress};jobs.set(t.id,job);batchIds.add(t.id);
+    row.append(title,text,progress,button('Pausar',()=>{job.stopped=true;job.controller.abort();}),button('Reanudar',()=>{job.stopped=false;return runUpload(t.id);}),button('Cancelar y borrar temporal',async()=>{job.stopped=true;job.controller.abort();try{await api(`/api/uploads/${t.id}`,'DELETE');job.cancelled=true;text.textContent='Cancelada';await refresh();}catch(e){job.cancelled=false;text.textContent='Cancelación no confirmada. Reintenta cuando vuelva la conexión.';throw e;}}));
     el('jobs').append(row);void runUpload(t.id);
-  }}catch(e){message(String(e));}finally{b.disabled=false;}
+  }catch(e){const row=document.createElement('article');row.textContent=file.name+': solicitud fallida: '+String(e);el('jobs').append(row);}}}finally{b.disabled=false;}
 };
 // After a reload, reselecting the same file resumes only after a prefix hash check.
 el('uploads').addEventListener('change',()=>{
@@ -168,3 +185,15 @@ setInterval(()=>{if(!invitation)void refresh();},1000);
 
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!invitation)void refresh();});
 window.addEventListener('error',()=>message('Error del cliente web. Recarga Safari y comprueba que /client.js se sirve desde Windows.'));
+
+el('batch-cancel').onclick=async()=>{
+  let failures=0;
+  for(const id of batchIds){const job=jobs.get(id);if(job){job.stopped=true;job.controller.abort();}try{await api('/api/uploads/'+id,'DELETE');}catch{failures++;}}
+  if(failures)message(failures+' cancelaciones sin confirmar. Reintenta al recuperar la conexión.');await refresh();
+};
+el('zip-prepare').onclick=()=>{void (async()=>{
+  if(!remote?.files.length)return;
+  const t=await api<Transfer>('/api/bundles','POST',{fileIds:remote.files.map(f=>f.id)});
+  const link=el('zip-download') as HTMLAnchorElement;link.href='/bundle/'+t.id;link.hidden=false;
+  message('ZIP preparado. Pulsa Descargar ZIP. Incluye SHA256SUMS.txt para verificar los originales.');
+})().catch(e=>message(String(e)));};

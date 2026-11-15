@@ -1,154 +1,130 @@
 # WinDrop
 
-**WinDrop** transfiere archivos originales por la red local desde Windows 10/11.
-**Direct**, el modo principal, conecta navegadores mediante QR sin aplicaciones,
-nube ni AWDL. **Native** conserva la investigación del AirDrop original como modo
-experimental. No está afiliado a Apple Inc.
+Transfer original files between Windows and a browser on your local network.
+Scan a QR code, compare the pairing code and approve the device on Windows.
+**WinDrop Direct uses ordinary LAN networking, not Apple's AirDrop protocol.**
+No account or cloud storage is needed.
 
-## Estado actual
+**1.0.0-rc.1 is a local release candidate, not a published stable release.**
+Distribution signing configuration and a real signed upgrade remain pending.
+Read [the final report](docs/FINAL-REPORT.md) for exact verification results.
 
-**Versión 0.5.0: Direct integrado; Native todavía no es un cliente AirDrop operativo.**
+## Features
 
-Direct incluye emparejamiento temporal y aprobación en Windows, archivos en ambas
-direcciones, SHA-256, streaming, reanudación de subidas verificadas, cancelación,
-historial y vista previa de audio. No convierte ni filtra archivos por extensión.
-HTTPS requiere un certificado de confianza configurado explícitamente. La
-alternativa HTTP local funciona sin instalar certificados y requiere confirmar
-que se acepta un canal sin cifrado en una red de confianza. Consulta
-[uso, seguridad y límites de Direct](docs/DIRECT.md).
+- Temporary single-use QR invitations, manual approval and revocation.
+- Multiple selection and drag-and-drop on Windows; multiple selection in browsers.
+- Upload queue, individual and aggregate progress, individual and global cancellation.
+- Windows controls to accept/cancel pending files; errors remain isolated per file.
+- Download individually or as one streamed ZIP64 containing originals and SHA256SUMS.txt.
+- Duplicate ZIP names are numbered. Existing received files are never overwritten.
+- SHA-256 block/prefix verification, received-disk verification and saved-download verification.
+- Configurable concurrency (1–4 streams), quota and destination folder.
+- Light/dark/automatic themes, hidden history and in-app notifications.
+- Optional compatible audio preview. Files are never transcoded or filtered by extension.
 
-La compatibilidad web se ha diseñado para navegadores modernos; una prueba con
-Edge no demuestra validación física de Safari/iPhone. El procedimiento posterior
-está en [IPHONE-TEST.md](docs/IPHONE-TEST.md).
+Any regular binary file is supported: MP3, WAV, FLAC, AIFF, AAC, M4A, ALAC,
+OGG, OPUS, MIDI; FLP, ALS, presets, samples and libraries; JPG, PNG, HEIC, TIFF,
+RAW, GIF; MP4, MOV, MKV, AVI, WEBM; PDF, DOCX, XLSX, TXT; ZIP, RAR, 7Z and TAR.
+A 24-bit/96 kHz WAV retains its original bytes. Unsafe Windows names/directories
+are rejected. Duplicate received names fail safely rather than overwrite.
 
-El resto de esta sección describe el transporte **Native** conservado:
+## Compatibility and installation
 
-Incluye captura pasiva Npcap con cancelación y lecturas no bloqueantes, análisis
-802.11/Radiotap/AWDL, peers observados y anuncios mDNS `_airdrop._tcp`, consultas
-directas a Native Wi-Fi y selección de archivos mediante diálogo o arrastre.
-Integra los núcleos MIT `owly-awdl` y `owly-airdrop` en una revisión fija.
+Windows 10/11 x64 and WebView2. Installed WinDrop needs no Node.js, Rust, Vite,
+editor or Npcap. Use a private LAN that permits communication between devices.
+The browser client targets Safari 15+ and modern Chromium/Firefox. The owner
+reported physical Windows/iPhone single-file transfers before this task.
+**Physical Safari/iPad/Mac verification of the new batch/ZIP path is pending.**
 
-El motor Rust hace `/Discover`, `/Ask` y `/Upload` mediante TLS sobre IPv6,
-con aceptación o rechazo, progreso, cancelación y extracción en staging.
-Se prueba con sockets TLS y archivos reales **en el mismo PC**. La interfaz no
-activa ese transporte con dispositivos Apple porque falta una radio AWDL
-bidireccional y su enlace IPv6. No inventa dispositivos ni transferencias.
+Use the verified maintainer's GitHub Releases once published. This checkout
+initially had no configured Git remote, so no official Release URL can yet be
+given. The local installer/hash are in [FINAL-REPORT.md](docs/FINAL-REPORT.md).
+Run the NSIS installer as the current user; it includes shortcuts, uninstaller
+and a WebView2 bootstrapper. This candidate lacks Authenticode signing. Do not
+disable SmartScreen, Defender or the firewall. See [installation](docs/INSTALLATION.md).
 
-El equipo Intel Wireless-AC 9462 / 23.160.0.4 probado expone `managed`,
-Npcap declara monitor no disponible y entrega Ethernet, no tramas 802.11.
-Véase [estado y evidencia](docs/STATUS.md), incluida la matriz de pendientes.
+## Usage
 
-La continuación de 0.5.0 añade el ejecutor portátil de Owly, sesiones de
-descubrimiento pasivo de hasta 120 segundos, estados de RX/TX/sincronización/enlace
-separados y exportación JSON. **Prueba con iPhone** incluye el procedimiento en
-la propia interfaz; también está en [docs/IPHONE-TEST.md](docs/IPHONE-TEST.md).
-Sin iPhone preparado, cero tramas no permite concluir incompatibilidad.
+1. Open Direct → Settings and select your actual Wi-Fi/LAN interface.
+2. Configure trusted HTTPS, or explicitly accept the HTTP warning on a trusted network.
+3. Activate Direct, scan the QR, compare both codes and approve on Windows.
+4. Windows → browser: select/drop several originals; prepare individual downloads
+   or choose **Preparar todos como ZIP**, then **Descargar ZIP**.
+5. Browser → Windows: select several files, request the batch, then accept on
+   Windows individually or with **Aceptar pendientes**.
+6. Follow progress. Pause/resume an upload by validating the original's prefix;
+   cancel a file or pending batch without discarding completed files.
 
-## Ejecutar en Windows
+After downloading, select the saved file/ZIP under Activity to verify SHA-256.
+Bytes sent do not prove Safari saved them. ZIP also includes per-file hashes
+for checking after extraction. Upload batches allow 64 files; ZIP selections
+allow 256. Individual downloads support ranges; interrupted ZIPs restart.
+Keep Safari open while uploading. Preview depends on browser/codec support.
 
-Requisitos: Node.js 22, Rust estable, Visual Studio C++ Build Tools con Windows SDK y WebView2. Owly requiere Rust 1.88 o posterior; esta sesión utiliza Rust 1.99.1. Npcap es opcional, debe instalarse por separado para capturar y no se redistribuye con WinDrop.
+## Security
 
-```powershell
+**HTTP does not encrypt or authenticate the channel.** A network attacker may
+read/alter files, replace the client and hashes, or steal a session. QR approval
+and SHA-256 do not defeat an active HTTP intermediary. Sensitive files require
+HTTPS with a certificate already trusted by the browser and valid for the
+selected IP/DNS name. WinDrop does not install trust roots or bypass TLS checks.
+
+Direct binds one selected local IPv4, validates subnet/Host/Origin/mutation
+headers, uses HttpOnly/SameSite cookies, bounds metadata and streams, and
+commits approved temporary files without overwrite. The browser has no Tauri
+IPC privileges. Read [the scoped security audit](docs/SECURITY-AUDIT.md), which
+does not guarantee invulnerability.
+
+## Updates
+
+Settings → About → **Buscar actualizaciones** integrates the official Tauri v2
+updater. Configured builds check after startup and every six hours, serialize
+checks, throttle failures, show notes/progress, require consent and refuse
+installation during pending/active transfers. Only newer SemVer packages with
+valid signatures are accepted. Preferences live outside the installation.
+
+This candidate intentionally reports distribution configuration pending: no
+verified existing repository endpoint or signing key was available. It is not
+a successfully tested auto-updating release. [UPDATES.md](docs/UPDATES.md)
+describes key custody, signing and private-repository limitations.
+
+## Build, tests and contribution
+
+Development requires Node.js 22+, Rust stable (at least 1.88), Visual Studio
+C++ Build Tools, Windows SDK and WebView2.
+
+~~~powershell
 npm ci
 npm run dev
-```
-
-Para validar sin generar instaladores, desde el terminal de VS Code:
-
-```powershell
+npm run check
 npm run web:build
+npm run test:ui
+cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo check --locked --manifest-path src-tauri/Cargo.toml
-cargo test --locked --manifest-path src-tauri/Cargo.toml
-npm run dev
-```
+cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+cargo test --locked --manifest-path src-tauri/Cargo.toml --features native-experimental
+cargo build --locked --manifest-path src-tauri/Cargo.toml --features integration-harness --bin windrop-direct-test-server
+npm run test:batches
+npm run build -- --ci --bundles nsis
+~~~
 
-Mantén una sola sesión de desarrollo en el puerto 1420. No se instala WinDrop
-para ejecutar `npm run dev`. La CI también valida el ejecutable debug sin empaquetar.
+The feature-gated integration fixture runs on loopback in a separate process
+and is excluded from the installer. Real WebView2 tests are available separately;
+see [release checks](docs/RELEASE.md). They are not physical Safari tests.
+Contribute focused changes with reproductions/tests. Report security issues
+privately to the maintainer once the official repository is identified. Never
+publish tokens, keys or personal diagnostic logs in issues.
 
-Solo para una distribución solicitada explícitamente: `npm run build -- --ci`.
-Sus artefactos se generan en `src-tauri/target/release/bundle/nsis/` y
-`src-tauri/target/release/bundle/msi/`. Son compilaciones de investigación sin
-firma, no una prueba de compatibilidad AirDrop. No instalan controladores.
+## Experimental Native and licenses
 
-Diagnóstico sin abrir la interfaz:
+Passive Npcap/WLAN diagnostics, pinned MIT Owly cores and AWDL research remain.
+The experimental TLS engine is preserved behind native-experimental and is
+excluded from normal builds because of an upstream crypto timing advisory.
+Do not distribute that feature until fixed. Local TLS/IPv6 tests do not prove
+AWDL radio interoperability. No functional AWDL TX/IPv6 path was demonstrated
+on Intel Wireless-AC 9462/current driver. **Native AirDrop is not advertised.**
+See [architecture](docs/ARCHITECTURE.md) and [radio evidence](docs/WINDOWS-AWDL.md).
 
-```powershell
-cargo run --locked --manifest-path src-tauri/Cargo.toml --bin windrop-diag
-cargo run --locked --manifest-path src-tauri/Cargo.toml --bin windrop-diag -- --npcap
-```
-
-Para capturar, usa `-- --capture '<nombre exacto enumerado por Npcap>'`.
-La captura no cambia el modo ni el canal del adaptador. Los informes pueden
-contener SSID, MAC y GUID: revisarlos antes de compartirlos.
-
-## Estructura
-
-- `src/`: interfaz y flujo de selección de archivos.
-- `src-tauri/src/awdl.rs`: integración del núcleo portátil, validación Radiotap/FCS, peers y mDNS pasivo.
-- `src-tauri/src/awdl_runtime.rs`: ejecutor de Owly y contrato de radio/puerto IPv6.
-- `src-tauri/src/discovery.rs`: sesiones, evidencias y registro técnico acotado.
-- `src-tauri/src/radio.rs`, `npcap.rs`, `wlan.rs`: abstracción de captura y backend Windows.
-- `src-tauri/src/airdrop.rs`: transporte, validación de archivos y pruebas TLS sobre IPv6 local.
-- `docs/ARCHITECTURE.md`: arquitectura y límites de integración.
-- `docs/ROADMAP.md`: tareas de implementación dentro de la aplicación completa.
-
-## Dependencias y referencias
-
-- [Owly](https://github.com/t4t5/owly), antes `omdrop-owl`: núcleos Rust MIT integrados, sin backend Linux.
-- [OWL](https://github.com/seemoo-lab/owl): referencia GPLv3, sin copiar su código.
-- [Wayline](https://github.com/ZyphrZero/Wayline), antes `omdrop-windows`: referencia con puente ESP32, sin copiar su código.
-
-Véase [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). El código propio se distribuye bajo [MIT](LICENSE).
-
-## Marcas
-
-WinDrop es independiente. Apple y AirDrop son marcas de Apple Inc. No se implica patrocinio ni afiliación.
-
-
-## Historial anterior a 0.5.0
-
-Las notas siguientes describen versiones antiguas y sus limitaciones de entonces.
-
-### Actualización 0.2.0 — diagnóstico inalámbrico integrado
-
-En la pantalla de WinDrop, pulsa **Examinar radio** para obtener la lista de adaptadores físicos, información del controlador Wi-Fi, presencia de Npcap y salida de `netsh wlan show drivers`. El botón **Copiar informe JSON** permite guardar los resultados. No se envían datos fuera del equipo.
-
-**Nota:** comprobar Npcap y consultar las capacidades publicadas por Windows no verifica inyección 802.11 ni conectividad AWDL. El envío/recepción AirDrop permanece deshabilitado hasta disponer de un backend demostrado.
-
-Para actualizar desde 0.1.0, cierra `npm run dev`, haz una copia de tu proyecto, sustituye los archivos del ZIP y ejecuta `npm install` y `npm run dev`. Los iconos Windows necesarios para la compilación se incluyen en esta versión.
-
-### 0.3.0 — Inspección de interfaces WLAN
-
-El diagnóstico integrado consulta `netsh wlan show interfaces` (información de WLAN
-expuesta por Windows) y `WlanHelper.exe <adaptador> modes` para cada adaptador
-físico detectado. No cambia la configuración del adaptador, no requiere privilegios
-para modificar el modo Wi-Fi y no captura ni inyecta tráfico 802.11.
-
-- `managed` significa modo estación; no permite deducir compatibilidad AWDL.
-- La presencia de `monitor` tampoco demostraría capacidad de inyección AWDL.
-- La consulta basada en `netsh` es un primer punto de integración con las
-  interfaces WLAN de Windows; **no** es un controlador WiFiCx ni un backend AWDL.
-- Las transferencias siguen bloqueadas hasta implementar y validar AWDL.
-
-Esta versión está preparada para compilarse en Windows, pero no se ha
-compilado ni ejecutado en hardware Windows desde este entorno.
-
-### 0.4.0 — Integración real de Npcap
-
-- Enumeración directa con `pcap_findalldevs`; consulta de `pcap_can_set_rfmon` por interfaz.
-- Captura **pasiva** durante hasta 5 segundos mediante `pcap_create`, `pcap_activate`, `pcap_datalink` y `pcap_next_ex`.
-- Cuenta solamente paquetes y bytes; no guarda ni exporta contenidos capturados ni cambia el modo de la tarjeta.
-- Detecta el tipo de enlace (Ethernet, IEEE 802.11 y Radiotap). No se etiqueta como AWDL ningún paquete recibido.
-- DLL cargada de la ubicación fija del sistema (`System32\Npcap\wpcap.dll`).
-- Captura Wi-Fi cruda e inyección AWDL siguen sin implementar o sin soporte de hardware verificado. No hay transferencias AirDrop.
-
-**Limitación de verificación:** código preparado para compilar en Windows 10/11; no se ha podido compilar el backend Rust de Windows ni probarlo con un adaptador físico en este entorno.
-
-### Actualizar
-
-1. Guarda una copia de tu carpeta WinDrop y detén Tauri con Ctrl+C.
-2. Extrae este ZIP en una carpeta nueva.
-3. En PowerShell, desde la carpeta extraída: `npm install`, `npm run dev`.
-4. En Diagnóstico pulsa **Consultar Npcap**, elige la interfaz física y pulsa **Capturar 5 segundos**.
-
-Esta herramienta no pretende eludir restricciones del firmware ni instalar controladores modificados.
+Own code: [MIT](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md), the
+dependency inventory and bundled license texts. Npcap is not redistributed.
+Apple/AirDrop are Apple trademarks; WinDrop is independent and unaffiliated.

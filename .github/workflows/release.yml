@@ -1,0 +1,64 @@
+name: Build signed release draft
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windrop-release
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/master'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: npm ci
+      - run: node scripts/build-direct.mjs --check
+      - run: npm run web:build
+      - run: npm run test:ui
+      - run: npm audit --audit-level=high
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features native-experimental
+      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --features integration-harness --bin windrop-direct-test-server
+      - run: npm run test:batches
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: node scripts/audit-production.mjs
+      - run: node scripts/license-inventory.mjs
+  draft:
+    needs: validate
+    runs-on: windows-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: node scripts/license-inventory.mjs
+      - run: node scripts/prepare-release.mjs
+        env:
+          WINDROP_UPDATE_PUBLIC_KEY: ${{ vars.WINDROP_UPDATE_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: WinDrop v__VERSION__
+          releaseBody: Review security report, physical Safari tests, installer and signed upgrade evidence before publishing. This draft is not an approval to distribute.
+          releaseDraft: true
+          prerelease: true
+          includeUpdaterJson: true
+          args: --ci --bundles nsis --config artifacts/tauri.release.json

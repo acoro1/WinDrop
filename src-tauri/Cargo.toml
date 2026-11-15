@@ -1,10 +1,19 @@
 [package]
 name = "windrop"
-version = "0.5.0"
-description = "Native Windows AirDrop interoperability research client"
+version = "1.0.0-rc.1"
+description = "Original file transfers over your local network"
 authors = ["WinDrop contributors"]
 edition = "2021"
 default-run = "windrop"
+
+[features]
+integration-harness = []
+native-experimental = ["owly-airdrop/tokio"]
+
+[[bin]]
+name = "windrop-direct-test-server"
+path = "src/bin/windrop-direct-test-server.rs"
+required-features = ["integration-harness"]
 
 [lib]
 name = "windrop_lib"
@@ -16,10 +25,12 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+zip = { version = "9.6", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 owly-awdl = { git = "https://github.com/t4t5/owly", rev = "6f2e8ea99aed0687558d78a1dd49154ab3a5fa76", features = ["driver"] }
-owly-airdrop = { git = "https://github.com/t4t5/owly", rev = "6f2e8ea99aed0687558d78a1dd49154ab3a5fa76", default-features = false, features = ["tokio"] }
+owly-airdrop = { git = "https://github.com/t4t5/owly", rev = "6f2e8ea99aed0687558d78a1dd49154ab3a5fa76", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "fs", "net", "io-util"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 crc32fast = "1"

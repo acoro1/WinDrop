@@ -7,6 +7,7 @@ pub mod files;
 pub mod npcap;
 pub mod radio;
 pub mod transport;
+pub mod updates;
 pub mod wlan;
 use serde::Serialize;
 use std::sync::{
@@ -360,6 +361,8 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
         .setup(|app| {
             use tauri::Manager;
             let data = app.path().app_data_dir()?;
@@ -368,6 +371,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            updates::updates_check,
+            updates::updates_install,
             direct::commands::direct_status,
             direct::commands::direct_probe,
             direct::commands::direct_interfaces,

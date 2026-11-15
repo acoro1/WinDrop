@@ -1,13 +1,14 @@
 {
   "name": "windrop",
   "private": true,
-  "version": "0.5.0",
+  "version": "1.0.0-rc.1",
   "type": "module",
   "scripts": {
     "predev": "node scripts/build-direct.mjs",
     "preweb:build": "node scripts/build-direct.mjs",
     "test:direct": "node scripts/direct-integration.mjs",
     "test:ui": "node scripts/ui-unit.mjs",
+    "test:batches": "node scripts/batch-integration.mjs",
     "test:ui:integration": "node scripts/ui-integration.mjs",
     "dev": "tauri dev",
     "build": "tauri build",
@@ -18,7 +19,8 @@
   "dependencies": {
     "@noble/hashes": "^2.4.0",
     "@tauri-apps/api": "^2.0.0",
-    "@tauri-apps/plugin-dialog": "^2.0.0"
+    "@tauri-apps/plugin-dialog": "^2.0.0",
+    "@tauri-apps/plugin-updater": "^2.14.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",

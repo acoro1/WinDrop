@@ -1,6 +1,7 @@
 //! WinDrop Direct: local browser transport, independent of the AWDL radio gate.
 pub mod commands;
 pub use crate::transport::Transfer;
+mod bundle;
 mod http;
 #[cfg(test)]
 mod tests;
@@ -44,6 +45,11 @@ pub struct Settings {
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
     pub hostname: String,
+    #[serde(default = "default_concurrency")]
+    pub concurrency: usize,
+}
+fn default_concurrency() -> usize {
+    2
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +87,7 @@ pub(super) struct Entry {
     pub info: Transfer,
     pub cancel: CancellationToken,
     pub file_id: Option<String>,
+    pub bundle: Vec<String>,
 }
 #[derive(Clone, Serialize)]
 pub struct Log {
@@ -137,12 +144,13 @@ pub(super) struct Core {
     pub receipts: BTreeMap<String, Receipt>,
     pub logs: Vec<Log>,
     pub attempts: BTreeMap<String, (u64, u32)>,
+    pub updating: bool,
 }
 pub(super) struct Inner {
     pub core: Mutex<Core>,
     pub stop: Mutex<CancellationToken>,
     pub handle: Mutex<Option<axum_server::Handle>>,
-    pub streams: Arc<Semaphore>,
+    pub streams: Mutex<Arc<Semaphore>>,
     pub requests: Arc<Semaphore>,
     pub data_dir: PathBuf,
 }
@@ -184,6 +192,7 @@ impl DirectTransport {
                 tls_cert: None,
                 tls_key: None,
                 hostname: String::new(),
+                concurrency: default_concurrency(),
             });
         let history = std::fs::read(data_dir.join("direct-history.json"))
             .ok()
@@ -193,6 +202,7 @@ impl DirectTransport {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        let concurrency = settings.concurrency.clamp(1, 4);
         Self(Arc::new(Inner {
             core: Mutex::new(Core {
                 settings,
@@ -214,16 +224,30 @@ impl DirectTransport {
                 receipts,
                 logs: vec![],
                 attempts: BTreeMap::new(),
+                updating: false,
             }),
             stop: Mutex::new(CancellationToken::new()),
             handle: Mutex::new(None),
-            streams: Arc::new(Semaphore::new(4)),
+            streams: Mutex::new(Arc::new(Semaphore::new(concurrency))),
             requests: Arc::new(Semaphore::new(32)),
             data_dir,
         }))
     }
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, Core> {
         self.0.core.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub fn begin_update(&self) -> Result<(), String> {
+        let mut c = self.lock();
+        if c.updating || c.transfers.values().any(|e| !terminal(&e.info.phase)) {
+            return Err(
+                "Espera a que terminen las transferencias o cancélalas antes de instalar".into(),
+            );
+        }
+        c.updating = true;
+        Ok(())
+    }
+    pub fn end_update(&self) {
+        self.lock().updating = false;
     }
     pub(super) fn log(core: &mut Core, event: &str, detail: &str) {
         core.logs.push(Log {
@@ -392,10 +416,14 @@ impl DirectTransport {
         if c.running {
             return Err("Detén Direct antes de cambiar la configuración".into());
         }
+        if !(1..=4).contains(&settings.concurrency) {
+            return Err("Concurrencia entre 1 y 4 requerida".into());
+        }
         if !settings.destination.is_absolute() {
             return Err("Destino absoluto requerido".into());
         }
         std::fs::create_dir_all(&settings.destination).map_err(|e| e.to_string())?;
+        files::validate_directory(&settings.destination).map_err(|e| e.to_string())?;
         // Local desktop chooses the directory, never a browser request.
         let meta = std::fs::symlink_metadata(&settings.destination).map_err(|e| e.to_string())?;
         if !meta.is_dir() || meta.file_type().is_symlink() {
@@ -412,8 +440,14 @@ impl DirectTransport {
         if settings.tls_cert.is_some() != settings.tls_key.is_some() {
             return Err("HTTPS requiere certificado y clave PEM".into());
         }
+        let previous = c.settings.clone();
         c.settings = settings;
-        self.save(&c)
+        if let Err(e) = self.save(&c) {
+            c.settings = previous;
+            return Err(e);
+        }
+        *self.0.streams.lock().unwrap() = Arc::new(Semaphore::new(c.settings.concurrency));
+        Ok(())
     }
     /// Changes only future accepted uploads; each accepted temporary owns its target.
     pub fn set_destination(&self, destination: PathBuf) -> Result<(), String> {
@@ -421,6 +455,7 @@ impl DirectTransport {
             return Err("Destino absoluto requerido".into());
         }
         std::fs::create_dir_all(&destination).map_err(|e| e.to_string())?;
+        files::validate_directory(&destination).map_err(|e| e.to_string())?;
         let meta = std::fs::symlink_metadata(&destination).map_err(|e| e.to_string())?;
         if !meta.is_dir() || meta.file_type().is_symlink() {
             return Err("Destino no es un directorio regular".into());
@@ -491,6 +526,9 @@ impl DirectTransport {
             if c.running {
                 return Err("Direct ya está iniciado".into());
             }
+            if c.updating {
+                return Err("Instalación en curso".into());
+            }
             if self.0.handle.lock().unwrap().is_some() {
                 return Err("El servidor anterior todavía se está cerrando".into());
             }
@@ -526,6 +564,7 @@ impl DirectTransport {
         stop: CancellationToken,
     ) -> Result<(), String> {
         std::fs::create_dir_all(&settings.destination).map_err(|e| e.to_string())?;
+        files::validate_directory(&settings.destination).map_err(|e| e.to_string())?;
         let listener = std::net::TcpListener::bind(SocketAddr::from((ip, port)))
             .map_err(|e| format!("No se puede abrir el puerto local: {e}"))?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -836,6 +875,7 @@ impl TransferTransport for DirectTransport {
             self.cancel_locked(&mut c, id, "rejected");
             return Ok(());
         }
+        files::validate_directory(&c.settings.destination).map_err(|e| e.to_string())?;
         let target = c.settings.destination.join(&e.info.name);
         if target.exists() {
             return Err("Ya existe un archivo con ese nombre; no se sobrescribirá".into());

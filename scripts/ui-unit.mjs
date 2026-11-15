@@ -4,6 +4,16 @@ import { build } from 'esbuild';
 const compiled=await build({entryPoints:['shared/ui.ts'],bundle:true,write:false,format:'esm',platform:'node'});
 const {presentation,TransferTracker,readTheme,saveTheme,themeKey,invitationState,formatBytes}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
 const file=(phase,id='one')=>({id,phase,name:'audio.wav',direction:'incoming',done:50,size:100});
+const batchCompiled=await build({entryPoints:['shared/batch.ts'],bundle:true,write:false,format:'esm',platform:'node'});
+const {BatchQueue,batchProgress}=await import(`data:text/javascript;base64,${Buffer.from(batchCompiled.outputFiles[0].text).toString('base64')}`);
+test('Lotes 2, 5, 10 y 20: cola acotada y continuación tras fallo',async()=>{
+  for(const count of [2,5,10,20]){let active=0,peak=0,finished=0;const q=new BatchQueue(()=>2);const results=await Promise.allSettled(Array.from({length:count},(_,i)=>q.run(async()=>{active++;peak=Math.max(peak,active);try{await new Promise(r=>setTimeout(r,2));if(i===1)throw Error('file failed');finished++;}finally{active--;}})));assert.equal(peak,2);assert.equal(finished,count-1);assert.equal(results.filter(r=>r.status==='rejected').length,1);}
+});
+test('Progreso global no acredita verificación pendiente como finalización',()=>{
+  const pending=batchProgress([file('completed'),file('awaiting_verification')]);assert.equal(pending.finished,false);assert.equal(pending.completed,1);
+  const ended=batchProgress([file('completed'),file('failed')]);assert.equal(ended.finished,true);assert.equal(ended.failed,1);
+  assert.equal(batchProgress([{...file('completed'),size:0,done:0}]).percent,100);
+});
 test('Los archivos pequeños no se presentan como cero KB',()=>{assert.equal(formatBytes(37),'37 B');assert.equal(formatBytes(0),'0 B');assert.equal(formatBytes(1024),'1 KiB');assert.equal(formatBytes(2*1024**3),'2 GiB');});
 test('Los estados pendientes no se presentan como completados',()=>{
   for(const phase of ['pending','ready','sending','receiving','verifying','interrupted','partial','accepted','awaiting_verification'])assert.equal(presentation(file(phase)).terminal,false,phase);
