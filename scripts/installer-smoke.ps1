@@ -44,7 +44,14 @@ try {
         try{$pages=Invoke-RestMethod http://127.0.0.1:9226/json/list -TimeoutSec 2;if($pages | Where-Object url -eq 'http://tauri.localhost/'){$ready=$true;break}}catch{}
         Start-Sleep -Milliseconds 200
     }
-    if(!$ready){Get-Content (Join-Path $workspace 'artifacts\installed-app.stderr.log') -ErrorAction SilentlyContinue;throw 'Installed WebView did not become ready within 45 seconds'}
+    if(!$ready){
+        Get-Content (Join-Path $workspace 'artifacts\installed-app.stderr.log') -ErrorAction SilentlyContinue
+        $app.Refresh()
+        $diagnostics=@{appPid=$app.Id;hasExited=$app.HasExited;windowTitle=$app.MainWindowTitle;windowHandle=$app.MainWindowHandle.ToInt64();interactive=[Environment]::UserInteractive;sessionId=$app.SessionId;webviewProcesses=@(Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Id,SessionId,MainWindowTitle);runtimeFiles=@(Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe","$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -ErrorAction SilentlyContinue | ForEach-Object {$_.VersionInfo.FileVersion})}
+        $diagnostics | ConvertTo-Json -Depth 5 | Set-Content artifacts/installed-startup-diagnostics.json -Encoding utf8
+        $diagnostics | ConvertTo-Json -Depth 5
+        throw 'Installed WebView did not become ready within 45 seconds'
+    }
     Push-Location $workspace
     try {node scripts/release-smoke.mjs;if($LASTEXITCODE -ne 0){throw 'Installed app smoke failed'}} finally {Pop-Location}
 } finally {

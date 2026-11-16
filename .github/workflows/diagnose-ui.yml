@@ -1,0 +1,32 @@
+name: Diagnose packaged Windows startup
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Download the private evaluation draft without distribution keys
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download v1.0.0-rc.1 --repo "$env:GITHUB_REPOSITORY" --pattern WinDrop-Setup-x64.exe --dir artifacts
+      - name: Exercise the actual evaluation installer
+        shell: pwsh
+        run: powershell -NoProfile -File scripts/installer-smoke.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: packaged-startup-diagnostics
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            artifacts/installed-app.stderr.log
+            artifacts/installed-startup-diagnostics.json
+            artifacts/installation-validation.json
