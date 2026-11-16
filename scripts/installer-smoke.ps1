@@ -50,6 +50,9 @@ try {
         $diagnostics=@{appPid=$app.Id;hasExited=$app.HasExited;windowTitle=$app.MainWindowTitle;windowHandle=$app.MainWindowHandle.ToInt64();interactive=[Environment]::UserInteractive;sessionId=$app.SessionId;webviewProcesses=@(Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Id,SessionId,MainWindowTitle);runtimeFiles=@(Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe","$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" -ErrorAction SilentlyContinue | ForEach-Object {$_.VersionInfo.FileVersion})}
         $diagnostics | ConvertTo-Json -Depth 5 | Set-Content artifacts/installed-startup-diagnostics.json -Encoding utf8
         $diagnostics | ConvertTo-Json -Depth 5
+        Get-NetTCPConnection -LocalPort 9226 -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,OwningProcess | ConvertTo-Json
+        node -e "fetch('http://127.0.0.1:9226/json/list',{signal:AbortSignal.timeout(2000)}).then(r=>r.json()).then(p=>console.log(JSON.stringify(p.map(p=>({type:p.type,url:p.url}))))).catch(e=>console.log(JSON.stringify({error:String(e)})))"
+        Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ForEach-Object {[pscustomobject]@{pid=$_.ProcessId;debugPort=([regex]::Match($_.CommandLine,'--remote-debugging-port=\d+')).Value}} | ConvertTo-Json
         throw 'Installed WebView did not become ready within 45 seconds'
     }
     Push-Location $workspace
