@@ -36,13 +36,15 @@ try {
     $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $target 'test-webview-profile'
     $env:WINDROP_CDP_PORT='9226'
     $env:WINDROP_SMOKE_REPORT=Join-Path $workspace 'artifacts\installed-smoke.json'
-    $app=Start-Process -FilePath (Join-Path $target 'windrop.exe') -WindowStyle Hidden -PassThru
+    $app=Start-Process -FilePath (Join-Path $target 'windrop.exe') -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $workspace 'artifacts\installed-app.stderr.log')
     $ready=$false
-    for($i=0;$i -lt 100;$i++){
-        try{$pages=Invoke-RestMethod http://127.0.0.1:9226/json/list;if($pages | Where-Object url -eq 'http://tauri.localhost/'){$ready=$true;break}}catch{}
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    while($timer.Elapsed.TotalSeconds -lt 45){
+        if($app.HasExited){Get-Content (Join-Path $workspace 'artifacts\installed-app.stderr.log') -ErrorAction SilentlyContinue;throw "Installed application exited: $($app.ExitCode)"}
+        try{$pages=Invoke-RestMethod http://127.0.0.1:9226/json/list -TimeoutSec 2;if($pages | Where-Object url -eq 'http://tauri.localhost/'){$ready=$true;break}}catch{}
         Start-Sleep -Milliseconds 200
     }
-    if(!$ready){throw 'Installed WebView did not become ready'}
+    if(!$ready){Get-Content (Join-Path $workspace 'artifacts\installed-app.stderr.log') -ErrorAction SilentlyContinue;throw 'Installed WebView did not become ready within 45 seconds'}
     Push-Location $workspace
     try {node scripts/release-smoke.mjs;if($LASTEXITCODE -ne 0){throw 'Installed app smoke failed'}} finally {Pop-Location}
 } finally {

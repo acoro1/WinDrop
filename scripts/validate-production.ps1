@@ -22,11 +22,13 @@ try {
     $browser=Start-Process -FilePath $edge -WindowStyle Hidden -ArgumentList $browserArgs -PassThru
     foreach($port in @(9225,9224)){
         $ready=$false
-        for($i=0;$i -lt 150;$i++){
-            try{$pages=Invoke-RestMethod "http://127.0.0.1:$port/json/list";if($pages){$ready=$true;break}}catch{}
+        $timer=[Diagnostics.Stopwatch]::StartNew()
+        while($timer.Elapsed.TotalSeconds -lt 45){
+            if($app.HasExited){Get-Content (Join-Path $session 'app.stderr.log') -ErrorAction SilentlyContinue;throw "Owned application exited before CDP startup: $($app.ExitCode)"}
+            try{$pages=Invoke-RestMethod "http://127.0.0.1:$port/json/list" -TimeoutSec 2;if($pages){$ready=$true;break}}catch{}
             Start-Sleep -Milliseconds 200
         }
-        if(!$ready){throw "CDP test endpoint $port did not start"}
+        if(!$ready){Get-Content (Join-Path $session 'app.stderr.log') -ErrorAction SilentlyContinue;throw "CDP test endpoint $port did not start within 45 seconds"}
     }
     node scripts/release-smoke.mjs
     if($LASTEXITCODE -ne 0){throw 'Release smoke failed'}
@@ -40,8 +42,9 @@ try {
     $browserArgs=@('--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-port=9224','--remote-debugging-address=127.0.0.1',('--user-data-dir="'+(Join-Path $session 'edge-batches')+'"'),'about:blank')
     $browser=Start-Process -FilePath $edge -WindowStyle Hidden -ArgumentList $browserArgs -PassThru
     $ready=$false
-    for($i=0;$i -lt 150;$i++){
-        try{$pages=Invoke-RestMethod http://127.0.0.1:9224/json/list;if($pages | Where-Object url -eq 'about:blank'){$ready=$true;break}}catch{}
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    while($timer.Elapsed.TotalSeconds -lt 45){
+        try{$pages=Invoke-RestMethod http://127.0.0.1:9224/json/list -TimeoutSec 2;if($pages | Where-Object url -eq 'about:blank'){$ready=$true;break}}catch{}
         Start-Sleep -Milliseconds 200
     }
     if(!$ready){throw 'Fresh batch test browser did not start'}
