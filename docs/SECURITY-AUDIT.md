@@ -220,3 +220,14 @@ Manual draft-download diagnosis requires contents:write because GitHub restricts
 draft visibility to push-level access; the job is restricted to trusted master,
 does not persist checkout credentials and exposes its token only to download.
 It does not receive Tauri/Authenticode keys.
+
+## Final delivery receipt
+
+Full Windows Server 2022 CI run 43958244711 passed, including the independently
+built installer and real production UI/transfer flows. The exact delivered
+FF63B774... installer separately passed downloaded-package installation/startup/
+uninstallation on that hosted image and the complete local Windows 11 suite.
+The v1.0.0-rc.1 private evaluation prerelease is published with Authenticode absent
+and auto-updates disabled; its assets were downloaded again and their hashes
+verified after publication. This is not stable-release approval or an assertion
+of signed-update/physical-Safari validation.

@@ -12,20 +12,23 @@ incomplete. No claim of invulnerability or original AirDrop interoperability.
 | Starting state | Clean master at c3f3530; no remotes; existing history preserved |
 | Runtime implementation commit | a4690c6e506d4fdd88dd12beddae2401d147dc2f |
 | Verified engineering/tooling commit | e8f5d59f5cad7ba0e8a168151cfb0f425d4ecedd |
-| Final delivery commit | This report's documentation commit follows the engineering commit. Resolve its exact SHA with git log -1 --format=%H -- docs/FINAL-REPORT.md. A file cannot contain the SHA of its own content-dependent commit. The final chat also supplies the delivery SHA. |
+| Final delivery commit | This report's documentation commit follows the engineering commit. Resolve its exact SHA with git log -1 --format=%H -- docs/FINAL-REPORT.md. A file cannot contain the SHA of its own content-dependent commit. The final chat also supplies the delivery SHA. The release tag stays on the verified pre-publication commit; subsequent documentation commits record the actual publication receipt without rewriting that tag. |
 | Branch | master, tracking origin/master |
 | GitHub | https://github.com/acoro1/WinDrop |
 | Visibility | PRIVATE, checked through authenticated GitHub API; not changed to public |
 | Repository creation | Authorized acoro1 account verified through existing Git Credential Manager; no WinDrop repository was returned by authenticated lookup/list; private repository created and reused thereafter |
 | Source push | PROBADO: normal push and matching remote master SHA; no force push, reset or history replacement |
 | Version | 1.0.0-rc.1 in Cargo, npm, Tauri and visible desktop UI |
-| Release / tag | IMPLEMENTADO as a private evaluation draft. Full CI passed; tag/publication verification follows this commit. No stable release. |
-| Release URL | Private draft: https://github.com/acoro1/WinDrop/releases/tag/untagged-493f041526bcf4449d11 ; not published at this revision |
+| Release / tag | IMPLEMENTADO / PROBADO: published private prerelease v1.0.0-rc.1; isDraft=false, isPrerelease=true; published 2026-11-16T21:31:54Z. No stable release. |
+| Release URL | https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.1 (PRIVATE; authenticated access verified) |
+| Release tag commit | bb97a8f1eb0be0c05bbab3b35626999c523da960; normal annotated Git tag push, no retag/force push |
 
-The original main MIT license remains unchanged. The draft has five uploaded assets: installer, SHA256SUMS.txt, dependency inventory,
+The original main MIT license remains unchanged. The published private prerelease has five uploaded assets: installer, SHA256SUMS.txt, dependency inventory,
 third-party notices and license texts. The four payload assets were downloaded
-again through authenticated GitHub access and all hashes matched SHA256SUMS.txt,
-including the installer hash below. This does not make it a published release.
+again after publication through authenticated GitHub access and all hashes matched
+SHA256SUMS.txt, including the installer hash below. GitHub metadata confirms the
+published prerelease state and unchanged private visibility. No latest.json or
+updater signature is attached, and no automatic updates are advertised.
 
 No generated installer, target,
 node_modules, private key or local evidence was added to normal Git history.
@@ -251,6 +254,7 @@ Executed failures are not hidden:
 | Batches/ZIP/cancellation/integrity | IMPLEMENTADO / PROBADO as scoped above |
 | Windows Release / NSIS | IMPLEMENTADO / PROBADO; unsigned evaluation installer |
 | GitHub source, private visibility and normal push | IMPLEMENTADO / PROBADO |
+| Evaluation prerelease/tag/assets/downloaded hashes | IMPLEMENTADO / PROBADO; private, unsigned, updater disabled |
 | Authenticode trust/publisher/timestamp | BLOQUEADO by missing authorized certificate/provider |
 | Tauri distribution key and auto-updates | BLOQUEADO by missing protected recoverable custody; disabled |
 | Real signed upgrade, wrong-key/tampering rejection and restart/settings retention | BLOQUEADO; not replaced by parser/transport tests |

@@ -4,7 +4,8 @@ Target: Windows 10/11 x64 with WebView2. NSIS installs for the current user and
 bootstraps WebView2 when missing; Microsoft's bootstrapper may need Internet.
 Direct requires no Npcap, drivers, Node.js, Rust, Vite or VS Code after installation.
 
-The candidate is not published as stable. Obtain the local installer/hash from
+The [private evaluation prerelease](https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.1)
+is published for authorized repository users, with no stable release. Obtain the installer/hash from
 [FINAL-REPORT.md](FINAL-REPORT.md), and verify with Get-FileHash -Algorithm SHA256.
 It lacks Authenticode signing. Do not disable SmartScreen or Defender.
 Launch the installer, follow its wizard, then run WinDrop without administrator
