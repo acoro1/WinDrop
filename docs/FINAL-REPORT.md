@@ -11,7 +11,7 @@ incomplete. No claim of invulnerability or original AirDrop interoperability.
 | --- | --- |
 | Starting state | Clean master at c3f3530; no remotes; existing history preserved |
 | Runtime implementation commit | a4690c6e506d4fdd88dd12beddae2401d147dc2f |
-| Verified engineering/tooling commit | 0b3b28a997cff7ea6c50f2036a97870d678ec9e9 |
+| Verified engineering/tooling commit | e8f5d59f5cad7ba0e8a168151cfb0f425d4ecedd |
 | Final delivery commit | This report's documentation commit follows the engineering commit. Resolve its exact SHA with git log -1 --format=%H -- docs/FINAL-REPORT.md. A file cannot contain the SHA of its own content-dependent commit. The final chat also supplies the delivery SHA. |
 | Branch | master, tracking origin/master |
 | GitHub | https://github.com/acoro1/WinDrop |
@@ -179,6 +179,11 @@ Windows validation and manual draft-release workflows use pinned action commits,
 minimal permissions and no PR signing secrets. Branch CI cancels superseded
 runs and skips documentation-only changes. It builds/tests/audits, generates
 NSIS, exercises production UI/transfers/installation and prints installer hashes.
+The separate manual startup-diagnosis workflow uses only the current private
+draft and no distribution keys. GitHub requires push-level repository access
+to read draft releases, so its single trusted-master job has contents:write;
+checkout credentials are not persisted and the token is scoped only to the
+download step. Normal PR validation retains contents:read and no signing keys.
 The manual signed-release job is disabled until actual custody and protection
 exist, and checks for enforced environment reviewers before receiving key material.
 
@@ -211,7 +216,12 @@ Executed failures are not hidden:
    before the app debug endpoint appeared. Startup stderr was not captured by that
    run. The new sequence installs first to execute the packaged WebView2 prerequisite,
    reports early process exit, bounds readiness checks and saves startup diagnostics.
-   Missing runtime is a hypothesis, not a proven root cause from the earlier log.
+   Later diagnosis confirmed an interactive session, the WinDrop window, WebView2
+   processes and installed runtime 156.0.4314.58. Missing runtime was ruled out.
+   The same final installer passed actual installation/startup/uninstallation on
+   hosted Windows Server 2022 in run 43957668082. Its hash was verified as the
+   final FF63B774... candidate. The unresolved Server 2025 CDP automation issue
+   is retained as a limitation; no sandbox or security policy was disabled.
 6. The first final local installed-app smoke reloaded before the initial WebView2
    bootstrap completed. Normal startup served all resources successfully and the
    later smoke passed. The test now waits for initial DOM readiness before its
@@ -219,8 +229,13 @@ Executed failures are not hidden:
    then passed for the final hash with preferences/history/received sentinel preserved.
 7. Previous hosted run: https://github.com/acoro1/WinDrop/actions/runs/43945989159
    (failed UI startup). Current corrected hosted run:
-   https://github.com/acoro1/WinDrop/actions/runs/43953510367 (PENDIENTE).
-   Local checks do not substitute for hosted results.
+   https://github.com/acoro1/WinDrop/actions/runs/43953510367 (failed hosted CDP
+   readiness). The Windows Server 2022 packaged-installer run passed:
+   https://github.com/acoro1/WinDrop/actions/runs/43957668082 . Current full CI:
+   https://github.com/acoro1/WinDrop/actions/runs/43958244711 (PENDIENTE).
+   CI now pins windows-2022 for repeatable GUI validation. Superseded or
+   diagnostic-only main runs were cancelled to avoid unnecessary rebuilds; they
+   are not counted as passed. Local checks do not substitute for hosted results.
 
 ## Acceptance and manual interventions
 

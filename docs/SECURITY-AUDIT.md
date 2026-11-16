@@ -206,3 +206,17 @@ existing hash, ownership, cancellation and phase checks still apply. Both the
 new regression and full normal/experimental suites pass locally (37/43 cases).
 This is a reproduced reliability race, not evidence of a checksum bypass.
 The application/installer are rebuilt and retested before replacing draft assets.
+
+## Hosted UI environment evidence
+
+The Windows Server 2025 hosted image passed compile/Rust/socket/dependency
+checks but did not expose the expected CDP endpoint. Diagnosis confirmed an
+interactive session, the app window and WebView2 processes/runtime present.
+The same downloaded final installer (FF63B774... SHA-256) passed installed
+startup and uninstall on Windows Server 2022 in run 43957668082. The full CI
+is therefore pinned to windows-2022; the Server 2025 automation issue remains
+unresolved. No sandbox, Defender, firewall or developer policy was disabled.
+Manual draft-download diagnosis requires contents:write because GitHub restricts
+draft visibility to push-level access; the job is restricted to trusted master,
+does not persist checkout credentials and exposes its token only to download.
+It does not receive Tauri/Authenticode keys.
