@@ -12,6 +12,8 @@ Release candidate; not a fully verified stable release.
 - Official Tauri updater integration; distribution remains disabled until key
   custody, signed packages and an actual version-to-version upgrade are verified.
 - Enforce HTTPS on every updater redirect, with a real TLS-to-HTTP regression.
+- Wait for stream state publication before validating fast/empty download receipts,
+  with a deterministic real-HTTP regression for the hosted-CI failure.
 - Windows CI and protected manual release draft preparation, dependency/license
   checks and optional Authenticode signing configuration.
 - Native/AWDL research retained as experimental; no working native AirDrop claim.

@@ -10,8 +10,8 @@ incomplete. No claim of invulnerability or original AirDrop interoperability.
 | Item | Result |
 | --- | --- |
 | Starting state | Clean master at c3f3530; no remotes; existing history preserved |
-| Runtime implementation commit | 086861b2d66849727164ff094b66dbf9f46d6b39 |
-| Verified engineering/tooling commit | 0b1c1b8247e84cb5b46fdbb2f392360277ce3ce8 |
+| Runtime implementation commit | a4690c6e506d4fdd88dd12beddae2401d147dc2f |
+| Verified engineering/tooling commit | 0b3b28a997cff7ea6c50f2036a97870d678ec9e9 |
 | Final delivery commit | This report's documentation commit follows the engineering commit. Resolve its exact SHA with git log -1 --format=%H -- docs/FINAL-REPORT.md. A file cannot contain the SHA of its own content-dependent commit. The final chat also supplies the delivery SHA. |
 | Branch | master, tracking origin/master |
 | GitHub | https://github.com/acoro1/WinDrop |
@@ -20,7 +20,7 @@ incomplete. No claim of invulnerability or original AirDrop interoperability.
 | Source push | PROBADO: normal push and matching remote master SHA; no force push, reset or history replacement |
 | Version | 1.0.0-rc.1 in Cargo, npm, Tauri and visible desktop UI |
 | Release / tag | IMPLEMENTADO as a private prerelease draft; publication remains PENDIENTE while the corrected GitHub Windows workflow runs. No stable release. |
-| Release URL | Private draft: https://github.com/acoro1/WinDrop/releases/tag/untagged-25fc0c922e2c406fc699 ; not published at this revision |
+| Release URL | Private draft: https://github.com/acoro1/WinDrop/releases/tag/untagged-493f041526bcf4449d11 ; not published at this revision |
 
 The original main MIT license remains unchanged. The draft has five uploaded assets: installer, SHA256SUMS.txt, dependency inventory,
 third-party notices and license texts. The four payload assets were downloaded
@@ -36,11 +36,11 @@ no matches were found. This is not an exhaustive secret scan.
 
 - Path: **C:\Users\amcor\Desktop\Windrop\artifacts\WinDrop-Setup-x64.exe**.
 - NSIS source output: src-tauri/target/release/bundle/nsis/WinDrop_1.0.0-rc.1_x64-setup.exe.
-- Windows x64, current-user install, **4,455,730 bytes**.
+- Windows x64, current-user install, **4,450,259 bytes**.
 - SHA-256:
 
 ```text
-698E61DA3AAEEBF9ED5FBDA9AFFB73043A90FA0AD7D1751D2EFCB093662AC053
+FF63B774083F417F50A0207BCF2F818FEE09E0892B3F4B5655C4CBF94B43B12A
 ```
 
 **Authenticode: NotSigned for both windrop.exe and the installer**, verified with
@@ -71,8 +71,8 @@ current Windows account; this was not a separate Windows-account/VM test.
 | Check | Result |
 | --- | --- |
 | cargo check --locked | PROBADO: passed |
-| cargo test, default features | PROBADO: 36 passed, 0 failed |
-| cargo test, all features | PROBADO: 42 passed, 0 failed; includes the 36 |
+| cargo test, default features | PROBADO: 37 passed, 0 failed |
+| cargo test, all features | PROBADO: 43 passed, 0 failed; includes the 37 |
 | cargo clippy, all targets/features, -D warnings | PROBADO: passed |
 | cargo fmt --check | PROBADO: passed |
 | TypeScript check / production web build | PROBADO: passed |
@@ -84,6 +84,7 @@ current Windows account; this was not a separate Windows-account/VM test.
 | License inventory | PROBADO: 339 packages, 599 collected license texts, no missing files |
 | Release-profile Rust server + independent Node TCP/disk client | PROBADO: 90 checks, including 2/5/10/20 files each direction and cancellation isolation |
 | Real Release WebView2 / Edge UI | PROBADO: theme persistence/system theme, consent, history, destination pinning, responsive layout, real 120-second invitation expiry and Native UI preservation |
+| Mixed actual-format suite | PROBADO: nine WAV/MP3/FLAC/M4V/JPEG/PNG/PDF/binary/empty originals each way, plus ZIP extraction and per-original SHA-256 |
 | Actual rendered QR | PROBADO: screen capture decoded and compared to the real invitation |
 | Standard original audio / browser transfers | PROBADO: actual WAV/MP3 transfers, saved-byte hashes, browser verification, rejection, cancellation and MP3 decoding |
 | Final Release browser batch/ZIP | PROBADO: 20 uploads, 20 outgoing originals in ZIP, extraction/disk SHA-256, ZIP verification, aggregate progress, individual and five-file global cancellation |
@@ -96,17 +97,17 @@ current Windows account; this was not a separate Windows-account/VM test.
 | Real signed A → B upgrade | BLOQUEADO: no verified distribution key custody/endpoint; not executed |
 | Physical iPhone Safari / iPad / Mac | PENDIENTE: not exercised in this execution |
 
-The large-file run used the first rebuilt installer hash
-D3DA3A973D32AD2DBEE414B1D0D5B588113AE518BA6B379F3CF88D9FF1F7C874.
-A subsequent change replaced only the stale frontend version footer with npm's
-version. The final installer above then passed repeated standard real UI,
-audio/browser, 20-file ZIP and installation tests. The Rust transfer backend was
-unchanged between these builds; the >2 GiB run was not repeated after that
-cosmetic rebuild. Evidence distinguishes the two exact hashes.
+The final backend was rebuilt after correcting REL-01. The final installer hash
+above passed the repeated real UI, audio/browser, 20-file ZIP, >2 GiB bidirectional
+transfer and complete install/start/uninstall validation. Earlier installer hashes
+D3DA3A973D32AD2DBEE414B1D0D5B588113AE518BA6B379F3CF88D9FF1F7C874 and
+698E61DA3AAEEBF9ED5FBDA9AFFB73043A90FA0AD7D1751D2EFCB093662AC053 are
+superseded evaluation builds.
 
-Observed Rust PeakWorkingSet64: **49,823,744 bytes** in the large-file session;
-**31,416,320 bytes** in the final standard session. These exclude WebView2 children
-and are observations, not universal memory bounds or concurrent-large-file benchmarks.
+Observed Rust PeakWorkingSet64 in the final large-file/production session:
+**40,923,136 bytes**. This excludes WebView2 children and is an observation, not
+a universal memory bound or concurrent-large-file benchmark. PE import inspection
+found Windows system/UCRT libraries, with no Rust/Node/Vite/Npcap import requirement.
 
 ## Multiple transfers and resource behavior
 
@@ -116,6 +117,16 @@ block replay rejection, no-overwrite reception, empty files and streamed ZIP64.
 Generated fixtures mix WAV, MP3, FLAC, MP4, JPG, PDF and unknown extensions. Those
 buffers test opaque-byte preservation, not validity/decoding of every media
 format. Separate valid WAV/MP3 fixtures exercise audio handling without conversion.
+An additional nine-file real-format suite used the WAV/MP3 fixtures, an official
+IETF CELLAR mono FLAC test vector (CC0), a Blender Big Buck Bunny M4V trailer
+(CC BY 3.0), generated JPEG/PDF, an actual PNG capture, binary and empty file.
+It passed 34 scenario checks including all nine originals each way and all nine
+ZIP-extracted hashes. These include repeated security/cancellation checks and
+are not 34 new unique unit tests. No input was transcoded or altered.
+External media remain local ignored fixtures, not release/source/installer assets.
+FLAC provenance: https://github.com/ietf-wg-cellar/flac-test-files . Video
+attribution: (c) copyright 2008, Blender Foundation / www.bigbuckbunny.org ;
+license: https://peach.blender.org/about/ . Evidence: mixed-media-integration.json.
 
 A partially written upload is cancelled while two sibling uploads finish with
 identical disk contents. One stalled download is cancelled while a second
@@ -138,6 +149,11 @@ See [SECURITY-AUDIT.md](SECURITY-AUDIT.md) for complete scope and prior findings
   the change and passed after applying https_only(true) to both official-plugin
   clients. This is a medium transport-policy defect, not a demonstrated signature
   bypass. Mandatory signatures and signed-version binding remain enabled.
+- **REL-01 corrected:** real HTTP verification could arrive before the stream
+  worker published its final state, especially for an empty download. A controlled
+  regression occupying the only blocking worker failed on the old code and passes
+  after bounded asynchronous waiting. Integrity checks remain mandatory; a still-
+  unfinished stream returns a retryable conflict rather than false completion.
 - No new critical/high vulnerability was reproduced in the shipped Direct build.
   This is not proof none exists. Auth, QR consumption/expiry, approval, sessions,
   revocation, Host/Origin/CORS/CSRF controls, paths, reparse points, no-clobber
@@ -188,10 +204,23 @@ Executed failures are not hidden:
    then only owned test processes were retired. Fresh browser process/profile
    isolation and bounded CDP requests corrected the harness. The final full
    local rerun and final installer smoke passed.
-5. The corrected GitHub run is
-   https://github.com/acoro1/WinDrop/actions/runs/43918327647.
-   Its result is PENDIENTE at this report revision; local checks do not substitute
-   for a completed hosted run.
+5. Run 43918327647 then exposed REL-01 in the repeated Rust roundtrip test:
+   one premature HTTP 400. The deterministic regression and correction are
+   documented above. The next run passed all Rust suites and 90 independent-
+   process checks, dependency audits and NSIS build. Its real UI stage failed
+   before the app debug endpoint appeared. Startup stderr was not captured by that
+   run. The new sequence installs first to execute the packaged WebView2 prerequisite,
+   reports early process exit, bounds readiness checks and saves startup diagnostics.
+   Missing runtime is a hypothesis, not a proven root cause from the earlier log.
+6. The first final local installed-app smoke reloaded before the initial WebView2
+   bootstrap completed. Normal startup served all resources successfully and the
+   later smoke passed. The test now waits for initial DOM readiness before its
+   controlled reload and uses bounded CDP calls. A fresh full install/start/uninstall
+   then passed for the final hash with preferences/history/received sentinel preserved.
+7. Previous hosted run: https://github.com/acoro1/WinDrop/actions/runs/43945989159
+   (failed UI startup). Current corrected hosted run:
+   https://github.com/acoro1/WinDrop/actions/runs/43953510367 (PENDIENTE).
+   Local checks do not substitute for hosted results.
 
 ## Acceptance and manual interventions
 

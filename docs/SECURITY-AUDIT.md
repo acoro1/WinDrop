@@ -191,3 +191,18 @@ and restored exactly, and only that test process/browser were retired. The
 runner now starts a separate Edge process/profile for batches, and raw CDP
 requests have a 30-second deadline. This is a harness failure, not a passed
 second run. The corrected rerun status is recorded in FINAL-REPORT.md.
+
+## REL-01: receipt publication race, reproduced and corrected
+
+Hosted run 43918327647 passed the normal Rust suite but failed the repeated
+original-file roundtrip test under native-experimental: download verification
+returned HTTP 400 before the stream worker published awaiting_verification.
+A deterministic real-HTTP regression holds the only blocking worker, downloads
+a zero-byte file and immediately verifies its hash. It failed on the old code.
+The handler now waits asynchronously, without holding the global state lock,
+for accepted/sending publication, with a five-second bound and HTTP 409 for a
+still-unfinished stream. It never manufactures a completed state, and the
+existing hash, ownership, cancellation and phase checks still apply. Both the
+new regression and full normal/experimental suites pass locally (37/43 cases).
+This is a reproduced reliability race, not evidence of a checksum bypass.
+The application/installer are rebuilt and retested before replacing draft assets.
