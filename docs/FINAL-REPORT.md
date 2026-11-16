@@ -1,7 +1,7 @@
 # WinDrop 1.0.0-rc.1 — final engineering report
 
-Date: 2026-11-16. Local engineering validation is complete for the default Windows
-candidate. **This is not a fully verified stable release.** Authenticode, protected
+Date: 2026-11-16. Local and hosted Windows Server 2022 engineering validation is complete for the
+default Windows candidate. **This is not a fully verified stable release.** Authenticode, protected
 Tauri key custody, a real signed upgrade and physical Safari acceptance remain
 incomplete. No claim of invulnerability or original AirDrop interoperability.
 
@@ -19,7 +19,7 @@ incomplete. No claim of invulnerability or original AirDrop interoperability.
 | Repository creation | Authorized acoro1 account verified through existing Git Credential Manager; no WinDrop repository was returned by authenticated lookup/list; private repository created and reused thereafter |
 | Source push | PROBADO: normal push and matching remote master SHA; no force push, reset or history replacement |
 | Version | 1.0.0-rc.1 in Cargo, npm, Tauri and visible desktop UI |
-| Release / tag | IMPLEMENTADO as a private prerelease draft; publication remains PENDIENTE while the corrected GitHub Windows workflow runs. No stable release. |
+| Release / tag | IMPLEMENTADO as a private evaluation draft. Full CI passed; tag/publication verification follows this commit. No stable release. |
 | Release URL | Private draft: https://github.com/acoro1/WinDrop/releases/tag/untagged-493f041526bcf4449d11 ; not published at this revision |
 
 The original main MIT license remains unchanged. The draft has five uploaded assets: installer, SHA256SUMS.txt, dependency inventory,
@@ -85,6 +85,7 @@ current Windows account; this was not a separate Windows-account/VM test.
 | Release-profile Rust server + independent Node TCP/disk client | PROBADO: 90 checks, including 2/5/10/20 files each direction and cancellation isolation |
 | Real Release WebView2 / Edge UI | PROBADO: theme persistence/system theme, consent, history, destination pinning, responsive layout, real 120-second invitation expiry and Native UI preservation |
 | Mixed actual-format suite | PROBADO: nine WAV/MP3/FLAC/M4V/JPEG/PNG/PDF/binary/empty originals each way, plus ZIP extraction and per-original SHA-256 |
+| Hosted Windows CI | PROBADO: full run 43958244711 passed on Windows Server 2022, including Rust/UI/socket/audit/NSIS/actual install and production UI flows |
 | Actual rendered QR | PROBADO: screen capture decoded and compared to the real invitation |
 | Standard original audio / browser transfers | PROBADO: actual WAV/MP3 transfers, saved-byte hashes, browser verification, rejection, cancellation and MP3 decoding |
 | Final Release browser batch/ZIP | PROBADO: 20 uploads, 20 outgoing originals in ZIP, extraction/disk SHA-256, ZIP verification, aggregate progress, individual and five-file global cancellation |
@@ -232,10 +233,15 @@ Executed failures are not hidden:
    https://github.com/acoro1/WinDrop/actions/runs/43953510367 (failed hosted CDP
    readiness). The Windows Server 2022 packaged-installer run passed:
    https://github.com/acoro1/WinDrop/actions/runs/43957668082 . Current full CI:
-   https://github.com/acoro1/WinDrop/actions/runs/43958244711 (PENDIENTE).
+   https://github.com/acoro1/WinDrop/actions/runs/43958244711 (**PROBADO: success**).
    CI now pins windows-2022 for repeatable GUI validation. Superseded or
    diagnostic-only main runs were cancelled to avoid unnecessary rebuilds; they
    are not counted as passed. Local checks do not substitute for hosted results.
+   The independently built CI installer hash was
+   9AB09ED053E4E138AB83BD71DFBD04BDFD7396601ABCF66F1D79662A7D2353A0.
+   It is separate from the delivered local FF63B774... artifact; both were
+   installed/tested, and the delivered artifact also passed its own downloaded
+   packaged-installer run on Server 2022. Builds are not claimed byte-reproducible.
 
 ## Acceptance and manual interventions
 

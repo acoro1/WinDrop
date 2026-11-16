@@ -23,6 +23,8 @@ a private prerelease for evaluation, not a fully verified stable release.
 - Streaming ZIP64, duplicate-name handling, original-file and archive SHA-256 checks.
 - Settings/history persistence, receive-folder changes and light/dark/system themes.
 - HTTPS-only updater redirects, with a reproduced transport-policy regression fix.
+- Bounded synchronization for fast/empty download receipt verification, with a
+  deterministic regression for the hosted-CI race.
 
 ## Evidence and limits
 
@@ -30,6 +32,10 @@ See [the engineering report](FINAL-REPORT.md) for exact results and build identi
 Local validation includes Rust/TypeScript/UI checks, real separate-process
 2/5/10/20-file batches, cancellation isolation, real WebView2/Edge interactions,
 ZIP extraction/disk hashes, >2 GiB transfers and NSIS install/start/uninstall.
+The full hosted Windows Server 2022 workflow passed:
+https://github.com/acoro1/WinDrop/actions/runs/43958244711 .
+The delivered installer also passed an independent downloaded-package test on
+that hosted image, in addition to the local Windows 11 validation.
 Mixed generated binary fixtures test byte preservation, not decoding of every
 listed media format. Actual WAV/MP3 tests are separate. No physical Safari test
 was performed in this execution. WebView2 first-time bootstrap, interactive
