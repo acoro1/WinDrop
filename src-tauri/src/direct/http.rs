@@ -870,6 +870,35 @@ async fn verify_download(
 ) -> Result<Json<Transfer>, ApiError> {
     let peer = auth(&s, &h, ip, true)?;
     owned(&s, &id, &peer)?;
+    // Receiving Content-Length bytes (especially zero) can beat the blocking
+    // stream worker's final state publication. Wait without holding the core
+    // lock; never interpret a scheduling race as a bad checksum or manufacture
+    // a completed transfer. Admission and the deadline bound pending receipts.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let publishing = {
+            let c = s.lock();
+            c.transfers.get(&id).is_some_and(|t| {
+                t.info.direction == "outgoing"
+                    && !t.cancel.is_cancelled()
+                    && matches!(t.info.phase.as_str(), "accepted" | "sending")
+                    && t.info
+                        .sha256
+                        .as_ref()
+                        .is_none_or(|hash| hash == &input.sha256)
+            })
+        };
+        if !publishing {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err((
+                StatusCode::CONFLICT,
+                "Flujo aún no finalizado; reintenta la verificación",
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     let mut c = s.lock();
     if c.updating {
         return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));

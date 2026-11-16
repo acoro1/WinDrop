@@ -4,6 +4,73 @@ use reqwest::{Client, Response, StatusCode};
 use serde_json::{json, Value};
 use sha2::Digest;
 
+#[test]
+fn empty_download_verification_waits_for_worker_publication() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let f = Fixture::new().await;
+        let (_, cookie) = f.approved().await;
+        let path = f.dir.path().join("empty.bin");
+        std::fs::write(&path, []).unwrap();
+        f.s.share(vec![path.to_string_lossy().into_owned()])
+            .unwrap();
+        let file = f.s.snapshot().unwrap().files[0].id.clone();
+        let transfer: Transfer = f
+            .client
+            .post(format!("{}/api/downloads", f.url))
+            .header("cookie", &cookie)
+            .header("x-windrop", "1")
+            .json(&json!({"fileId":file}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        // Deliberately occupy the sole blocking worker. An empty HTTP response can
+        // finish without that worker ever running, reproducing the hosted-CI race.
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let held = tokio::task::spawn_blocking(move || {
+            ready_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        });
+        ready_rx.await.unwrap();
+        let response = f
+            .client
+            .get(format!("{}/download/{}", f.url, transfer.id))
+            .header("cookie", &cookie)
+            .send()
+            .await
+            .unwrap();
+        assert!(response.bytes().await.unwrap().is_empty());
+        assert_eq!(f.s.lock().transfers[&transfer.id].info.phase, "accepted");
+        let request = f
+            .client
+            .post(format!("{}/api/downloads/{}/verify", f.url, transfer.id))
+            .header("cookie", &cookie)
+            .header("x-windrop", "1")
+            .json(&json!({"sha256":files::digest(&[])}));
+        let verification = tokio::spawn(async move { request.send().await.unwrap() });
+        tokio::time::sleep(Duration::from_millis(75)).await;
+        let rejected_before_publication = verification.is_finished();
+        release_tx.send(()).unwrap();
+        held.await.unwrap();
+        let result = verification.await.unwrap();
+        assert!(
+            !rejected_before_publication,
+            "Valid receipt must wait for stream worker publication"
+        );
+        assert_eq!(result.status(), StatusCode::OK);
+        assert_eq!(f.s.lock().transfers[&transfer.id].info.phase, "completed");
+    });
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stalled_reader_cancel_releases_stream_permit() {
     let f = Fixture::new().await;
