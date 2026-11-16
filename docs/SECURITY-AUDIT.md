@@ -157,7 +157,8 @@ No advisory was suppressed. npm audit reports zero findings. The current audit
 database revision/count are retained in ignored artifacts/cargo-audit.json.
 
 Release-profile independent-process tests now additionally cancel a partially
-written file while two other uploads finish with exact disk bytes, reject
+written file while two other uploads finish with exact disk bytes, cancel one
+stalled download while a second 32 MiB download completes with SHA-256, reject
 duplicate blocks, validate resume prefixes and existing-name protection, and
 check temporary cleanup. Mixed extensions include WAV, MP3, FLAC, MP4, JPG,
 PDF and unknown binary; these generated buffers verify opaque-byte transport,
@@ -176,3 +177,17 @@ The new GitHub repository is private. Required environment reviewers were
 rejected by the account plan, so the signing job is disabled. Private vulnerability
 reporting could not be enabled (404); SECURITY.md documents the available private
 collaborator reporting route without inventing a contact address.
+
+## Build and test infrastructure corrections
+
+The first GitHub run failed the generated-client freshness gate because Windows
+checkout converted tracked text to CRLF. A controlled CRLF fixture reproduced
+the failure; generation/checks now normalize line endings, and .gitattributes
+requests LF for text. A fresh dependency install matched the lockfile.
+
+A repeated local browser suite stalled when a prior media/download tab was
+reused. The owned test process was inspected, its original settings recovered
+and restored exactly, and only that test process/browser were retired. The
+runner now starts a separate Edge process/profile for batches, and raw CDP
+requests have a 30-second deadline. This is a harness failure, not a passed
+second run. The corrected rerun status is recorded in FINAL-REPORT.md.

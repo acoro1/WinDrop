@@ -9,6 +9,16 @@ No account or cloud storage is needed.
 Distribution signing configuration and a real signed upgrade remain pending.
 Read [the final report](docs/FINAL-REPORT.md) for exact verification results.
 
+## Actual application screenshots
+
+![WinDrop Direct on Windows](docs/images/windows-direct.png)
+
+![Browser client in Edge mobile viewport](docs/images/browser-client.png)
+
+Captured from the Release WebView2 application and the real Edge test client.
+The desktop receive path is hidden for privacy. The mobile image is a Chromium
+viewport, not a physical Safari screenshot.
+
 ## Features
 
 - Temporary single-use QR invitations, manual approval and revocation.
