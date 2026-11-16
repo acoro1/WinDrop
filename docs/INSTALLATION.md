@@ -13,7 +13,8 @@ under org.windrop.desktop; received files live in the selected destination
 (initially Downloads/WinDrop). They are separate from application binaries.
 
 Uninstall through Windows Settings → Apps. Received personal files must remain.
-This execution installed the candidate into a test-owned artifacts directory,
+The reproducible `scripts/installer-smoke.ps1` installs into a unique test-owned
+artifacts directory. The current executed result is in FINAL-REPORT.md. Prior validation
 checked six payload/resources and two shortcuts, opened the installed executable
 with Vite blocked, and uninstalled that copy. Three existing configuration/history
 files retained their hashes and a test received file remained unchanged. No
@@ -47,3 +48,11 @@ start it. The certificate must already be trusted by Safari and cover the IP/nam
 DNS must resolve only to the chosen IPv4. Do not publish certificate private
 keys. WinDrop never installs roots or disables TLS checks. HTTP requires explicit
 consent and remains vulnerable to network interception and modification.
+
+## Signing status
+
+See [SIGNING.md](SIGNING.md) for the actual certificate-store inspection and
+prepared Authenticode hook. Current test installers have neither Authenticode
+nor updater signatures and do not advertise working automatic updates. A private
+GitHub prerelease, if listed in the final report, requires repository access.
+Always compare the exact SHA-256 against the report and Release asset checksum.

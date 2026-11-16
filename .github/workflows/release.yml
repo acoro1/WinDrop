@@ -9,13 +9,15 @@ concurrency:
 jobs:
   validate:
     if: github.ref == 'refs/heads/master'
+    timeout-minutes: 45
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - uses: dtolnay/rust-toolchain@stable
+          cache: npm
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
       - run: npm ci
@@ -25,6 +27,7 @@ jobs:
       - run: npm audit --audit-level=high
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --features native-experimental
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --features integration-harness --bin windrop-direct-test-server
       - run: npm run test:batches
@@ -32,24 +35,47 @@ jobs:
       - run: node scripts/audit-production.mjs
       - run: node scripts/license-inventory.mjs
   draft:
+    # Remains disabled until actual custody, recovery and environment protection exist.
+    if: vars.WINDROP_RELEASE_SIGNING_ENABLED == 'true'
     needs: validate
+    timeout-minutes: 45
     runs-on: windows-latest
     environment: release
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - uses: dtolnay/rust-toolchain@stable
+          cache: npm
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - run: npm ci
       - run: node scripts/license-inventory.mjs
+      - name: Require an enforced signing environment
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $policy = gh api "repos/$env:GITHUB_REPOSITORY/environments/release" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !($policy.protection_rules | Where-Object type -eq 'required_reviewers')) { throw 'Signing requires enforced environment reviewers; do not load private keys into an unprotected environment' }
       - run: node scripts/prepare-release.mjs
         env:
           WINDROP_UPDATE_PUBLIC_KEY: ${{ vars.WINDROP_UPDATE_PUBLIC_KEY }}
+          WINDROP_UPDATE_ENDPOINT: ${{ vars.WINDROP_UPDATE_ENDPOINT }}
+          WINDROP_UPDATE_CUSTODY_CONFIRMED: ${{ vars.WINDROP_UPDATE_CUSTODY_CONFIRMED }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      - uses: tauri-apps/tauri-action@v0
+      - name: Configure optional provisioned Authenticode provider
+        shell: pwsh
+        env:
+          WINDROP_SIGN_COMMAND: ${{ vars.WINDROP_SIGN_COMMAND }}
+        run: |
+          if ($env:WINDROP_SIGN_COMMAND) {
+            $config = Get-Content artifacts/tauri.release.json -Raw | ConvertFrom-Json -AsHashtable
+            $config.bundle.windows = @{ signCommand = $env:WINDROP_SIGN_COMMAND }
+            $config | ConvertTo-Json -Depth 10 | Set-Content artifacts/tauri.release.json -Encoding utf8NoBOM
+          }
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0 (annotated tag dereferenced)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -62,3 +88,21 @@ jobs:
           prerelease: true
           includeUpdaterJson: true
           args: --ci --bundles nsis --config artifacts/tauri.release.json
+      - name: Verify optional Authenticode and generate hashes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WINDROP_SIGN_COMMAND: ${{ vars.WINDROP_SIGN_COMMAND }}
+          WINDROP_CERTIFICATE_SUBJECT: ${{ vars.WINDROP_CERTIFICATE_SUBJECT }}
+        run: |
+          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          if ($env:WINDROP_SIGN_COMMAND) {
+            foreach ($file in @('src-tauri/target/release/windrop.exe', $installer.FullName)) {
+              $signature = Get-AuthenticodeSignature -LiteralPath $file
+              if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or !$env:WINDROP_CERTIFICATE_SUBJECT -or $signature.SignerCertificate.Subject -cne $env:WINDROP_CERTIFICATE_SUBJECT) { throw 'Invalid Authenticode signature, timestamp or publisher' }
+            }
+          }
+          $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($installer.Name)" | Set-Content artifacts/SHA256SUMS.txt -Encoding utf8NoBOM
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          gh release upload "v$version" artifacts/SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY"

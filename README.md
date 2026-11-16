@@ -5,7 +5,7 @@ Scan a QR code, compare the pairing code and approve the device on Windows.
 **WinDrop Direct uses ordinary LAN networking, not Apple's AirDrop protocol.**
 No account or cloud storage is needed.
 
-**1.0.0-rc.1 is a local release candidate, not a published stable release.**
+**1.0.0-rc.1 is a release candidate, not a verified stable release.**
 Distribution signing configuration and a real signed upgrade remain pending.
 Read [the final report](docs/FINAL-REPORT.md) for exact verification results.
 
@@ -32,13 +32,16 @@ are rejected. Duplicate received names fail safely rather than overwrite.
 
 Windows 10/11 x64 and WebView2. Installed WinDrop needs no Node.js, Rust, Vite,
 editor or Npcap. Use a private LAN that permits communication between devices.
-The browser client targets Safari 15+ and modern Chromium/Firefox. The owner
-reported physical Windows/iPhone single-file transfers before this task.
+The browser client is designed for modern Safari and Chromium/Firefox; this
+execution verifies Edge/WebView2 on Windows 11 x64. Windows 10 and other
+browsers remain compatibility targets, not new physical verification results.
+The owner previously reported Windows/iPhone single-file transfers.
 **Physical Safari/iPad/Mac verification of the new batch/ZIP path is pending.**
 
-Use the verified maintainer's GitHub Releases once published. This checkout
-initially had no configured Git remote, so no official Release URL can yet be
-given. The local installer/hash are in [FINAL-REPORT.md](docs/FINAL-REPORT.md).
+Repository: [acoro1/WinDrop](https://github.com/acoro1/WinDrop), currently private.
+Authorized users can check [Releases](https://github.com/acoro1/WinDrop/releases).
+The exact publication state, local installer and hash are recorded in
+[FINAL-REPORT.md](docs/FINAL-REPORT.md).
 Run the NSIS installer as the current user; it includes shortcuts, uninstaller
 and a WebView2 bootstrapper. This candidate lacks Authenticode signing. Do not
 disable SmartScreen, Defender or the firewall. See [installation](docs/INSTALLATION.md).
@@ -84,7 +87,7 @@ installation during pending/active transfers. Only newer SemVer packages with
 valid signatures are accepted. Preferences live outside the installation.
 
 This candidate intentionally reports distribution configuration pending: no
-verified existing repository endpoint or signing key was available. It is not
+verified signing-key custody or distribution endpoint is available. It is not
 a successfully tested auto-updating release. [UPDATES.md](docs/UPDATES.md)
 describes key custody, signing and private-repository limitations.
 
@@ -112,7 +115,7 @@ The feature-gated integration fixture runs on loopback in a separate process
 and is excluded from the installer. Real WebView2 tests are available separately;
 see [release checks](docs/RELEASE.md). They are not physical Safari tests.
 Contribute focused changes with reproductions/tests. Report security issues
-privately to the maintainer once the official repository is identified. Never
+following [SECURITY.md](SECURITY.md). See [CONTRIBUTING.md](CONTRIBUTING.md). Never
 publish tokens, keys or personal diagnostic logs in issues.
 
 ## Experimental Native and licenses

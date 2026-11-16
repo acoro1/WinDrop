@@ -11,5 +11,12 @@ artifacts/
 *.p12
 *.pem
 *.sig
+*.msi
+*.msix
+*.zip
+*.minisign
+*.secret
+target/
+!.github/**
 .env.*
 !.env.example

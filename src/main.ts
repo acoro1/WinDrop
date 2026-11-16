@@ -1,4 +1,5 @@
 import './style.css';
+import { version as appVersion } from '../package.json';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -18,7 +19,7 @@ const root = document.querySelector<HTMLDivElement>('#app')!;
 root.innerHTML = `
  <div class="shell"><aside class="sidebar"><div class="logo"><span class="logo-icon">↗</span><span>WinDrop</span></div>
  <a class="navitem selected" href="#share">◉ &nbsp; Compartir</a><a class="navitem" href="#nearby">◌ &nbsp; Dispositivos cercanos</a><a class="navitem" href="#diagnostics">⚙ &nbsp; Diagnóstico</a>
- <div class="sidebar-foot">Open source · Windows 10 / 11<br/>Versión 0.5.0</div></aside>
+ <div class="sidebar-foot">Open source · Windows 10 / 11<br/>Versión ${appVersion}</div></aside>
  <main class="content"><header><div><div class="eyebrow">TRANSFERENCIAS INALÁMBRICAS</div><h1>Comparte sin cables.</h1><p class="sub">Diseñado para transferir archivos con dispositivos Apple mediante AirDrop.</p></div><span id="state" class="state">Comprobando…</span></header>
  <section class="notice" id="notice" role="status">Cargando estado de la radio…</section>
  <div class="layout" id="share"><section class="panel"><div class="panel-heading"><h2>Archivos para enviar</h2><span id="filecount">0 archivos</span></div><button class="droparea" id="choose"><span class="big">⇧</span><strong>Seleccionar o arrastrar archivos</strong><small>Se comprobarán los nombres y tamaños antes del envío</small></button><div id="files" class="files"></div><button class="tiny" id="clearfiles" hidden>Vaciar selección</button></section>

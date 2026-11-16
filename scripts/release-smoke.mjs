@@ -14,6 +14,7 @@ try{
   assert(await evaluate("!!document.getElementById('direct-choose')"));
   assert(!(await evaluate("performance.getEntriesByType('resource').some(r=>r.name.includes(':1420'))")));
   const status=await evaluate("window.__TAURI_INTERNALS__.invoke('updates_check')");assert.equal(status.installed,'1.0.0-rc.1');assert.equal(status.configured,false);assert.equal(status.version,null);
+  assert(await evaluate(`document.querySelector('.sidebar-foot').textContent.includes(${JSON.stringify(status.installed)})`),'Visible UI version must match installed backend');
   for(const consent of [false,true]){const result=await evaluate(`window.__TAURI_INTERNALS__.invoke('updates_install',{consent:${consent}}).then(()=>false,()=>true)`);assert(result,'Unconfigured/unauthorized install must fail');}
   await writeFile(process.env.WINDROP_SMOKE_REPORT||'artifacts/release-smoke.json',JSON.stringify({passed:true,embeddedOrigin:page.url,viteBlocked:true,installed:status.installed,updaterConfigured:false,unconfiguredInstallRefused:true},null,2));
   console.log('Release embedded UI, Vite isolation, version and fail-closed updater: passed');

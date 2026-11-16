@@ -5,7 +5,9 @@ import { resolve,join } from 'node:path';
 import { createHash } from 'node:crypto';
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,ms=15000){const deadline=Date.now()+ms;while(Date.now()<deadline){try{const value=await fn();if(value)return value;}catch(e){if(!/context|navigat/i.test(String(e)))throw e;}await delay(200);}throw Error('UI condition timeout');}
-const pages=await until(async()=>{try{const pages=await(await fetch('http://127.0.0.1:9223/json/list')).json();return pages.some(p=>p.type==='page'&&p.url.startsWith('http://localhost:1420/'))?pages:false;}catch{return false;}},120000),page=pages.find(p=>p.type==='page'&&p.url.startsWith('http://localhost:1420/'));assert(page);
+const origin=process.env.WINDROP_APP_ORIGIN||'http://localhost:1420/';
+const port=Number(process.env.WINDROP_CDP_PORT||9223);
+const pages=await until(async()=>{try{const pages=await(await fetch(`http://127.0.0.1:${port}/json/list`)).json();return pages.some(p=>p.type==='page'&&p.url.startsWith(origin))?pages:false;}catch{return false;}},120000),page=pages.find(p=>p.type==='page'&&p.url.startsWith(origin));assert(page);
 const ws=new WebSocket(page.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.onopen=r;ws.onerror=j});let seq=0;const pending=new Map(),errors=[];
 ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id){const p=pending.get(m.id);pending.delete(m.id);if(m.error)p?.reject(Error(m.error.message));else p?.resolve(m.result);}if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);};
 function call(method,params={}){return new Promise((resolve,reject)=>{const id=++seq;const timer=setTimeout(()=>{pending.delete(id);reject(Error(`CDP timeout: ${method}`));},30000);pending.set(id,{resolve:r=>{clearTimeout(timer);resolve(r);},reject:e=>{clearTimeout(timer);reject(e);}});ws.send(JSON.stringify({id,method,params}));});}

@@ -5,6 +5,11 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::Mutex;
 
+fn secure_client(builder: reqwest_updater::ClientBuilder) -> reqwest_updater::ClientBuilder {
+    // Applies to manifest AND package clients, including every redirect hop.
+    builder.https_only(true)
+}
+
 #[derive(Default)]
 pub struct Updates(Mutex<Cache>);
 #[derive(Default)]
@@ -45,6 +50,7 @@ pub async fn updates_check(
         cache.checked = Some(Instant::now()); // Also throttle network failures.
         cache.update = app
             .updater_builder()
+            .configure_client(secure_client)
             .version_comparator(|current, release| release.version > current)
             .timeout(Duration::from_secs(20))
             .build()
@@ -110,4 +116,111 @@ pub async fn updates_install(
     .await;
     direct.end_update();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{response::Redirect, routing::get, Router};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    #[tokio::test]
+    async fn update_transport_rejects_https_to_http_redirects() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
+        let http = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let plain_url = format!("http://{}/package", http.local_addr().unwrap());
+        let http_task = tokio::spawn(async move {
+            axum::serve(
+                http,
+                Router::new().route(
+                    "/package",
+                    get(move || {
+                        let counter = counter.clone();
+                        async move {
+                            counter.fetch_add(1, Ordering::SeqCst);
+                            "test-only bytes"
+                        }
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+        let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let config = axum_server::tls_rustls::RustlsConfig::from_pem(
+            cert.cert.pem().into_bytes(),
+            cert.key_pair.serialize_pem().into_bytes(),
+        )
+        .await
+        .unwrap();
+        let tls = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        tls.set_nonblocking(true).unwrap();
+        let tls_url = format!("https://{}/update", tls.local_addr().unwrap());
+        let handle = axum_server::Handle::new();
+        let server_handle = handle.clone();
+        let tls_task = tokio::spawn(async move {
+            axum_server::from_tcp_rustls(tls, config)
+                .handle(server_handle)
+                .serve(
+                    Router::new()
+                        .route(
+                            "/update",
+                            get(move || {
+                                let target = plain_url.clone();
+                                async move { Redirect::temporary(&target) }
+                            }),
+                        )
+                        .into_make_service(),
+                )
+                .await
+                .unwrap();
+        });
+        // Trust only this test certificate in these clients; no OS roots are installed.
+        let build = || {
+            reqwest_updater::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .add_root_certificate(
+                    reqwest_updater::Certificate::from_pem(cert.cert.pem().as_bytes()).unwrap(),
+                )
+        };
+        // Reproduce the old client behavior on real TLS -> HTTP sockets.
+        assert_eq!(
+            build()
+                .build()
+                .unwrap()
+                .get(&tls_url)
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap(),
+            "test-only bytes"
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let result = secure_client(build())
+            .build()
+            .unwrap()
+            .get(&tls_url)
+            .send()
+            .await;
+        handle.shutdown();
+        http_task.abort();
+        tls_task.await.unwrap();
+        assert!(
+            result.is_err(),
+            "Updater must refuse TLS-to-plaintext redirects"
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "No plaintext request may leave the updater"
+        );
+    }
 }

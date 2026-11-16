@@ -5,7 +5,8 @@ TypeScript clients, dependency locks, build scripts, NSIS configuration,
 updater integration and proposed GitHub workflows. This is an engineering
 review with bounded regression tests, not a penetration-test certification.
 No third-party systems were attacked. No firewall/Defender/policy changes,
-drivers or trust roots were installed. No distribution private key was created.
+drivers or trust roots were installed. No distribution private key was created. The follow-up audit on 2026-11-16
+is recorded below; prior execution evidence remains distinguished.
 
 ## Architecture and trust boundaries
 
@@ -92,9 +93,8 @@ This inventory is not a legal opinion or a complete binary SBOM.
 Owly is pinned to MIT revision 6f2e8ea99aed0687558d78a1dd49154ab3a5fa76. GPL OWL
 reference code is not copied/linked. Npcap is optional and not redistributed.
 Actions have minimal permissions; signing secrets appear only in the manual
-protected release job, not PR validation. It creates a draft. Actions referenced
-by version tags should be reviewed/pinned to immutable commits before production
-deployment. No workflow was run on GitHub because no remote was configured.
+protected release job, not PR validation. It creates a draft. Actions are now pinned to immutable commits resolved from upstream refs on
+2026-11-16. Actual GitHub run status is recorded in FINAL-REPORT.md.
 
 ## Residual risks and unverified areas
 
@@ -134,3 +134,45 @@ deployment. No workflow was run on GitHub because no remote was configured.
 Apple documents file downloads and ZIP extraction, but does not guarantee a
 web application's automatic multi-download flow. This implementation uses one
 explicit ZIP download; its physical Safari behavior still requires testing.
+
+## Follow-up audit: 2026-11-16
+
+**UPD-02 ? Medium, HTTPS policy bypass through redirect, reproduced and fixed.**
+The official plugin used a default reqwest client that followed HTTPS-to-HTTP
+redirects. Checking only the initial endpoint and advertised package URL did
+not enforce HTTPS for every hop. The local real-socket regression starts a TLS
+server trusted only by that test client, redirects to a loopback HTTP server
+and proves the old behavior reaches plaintext. Its rejection assertion failed
+before the fix. Both plugin clients now use `https_only(true)` through
+`configure_client`; the patched test passes and no second plaintext request
+reaches the fixture. Mandatory package signatures were never disabled, so
+this is not a demonstrated signature bypass or code-execution exploit. The
+updater is still disabled for distribution. Plugin minor version is constrained
+because the client customization API exposes its reqwest dependency.
+
+The repeated default Windows audit reports no vulnerable or unsound package
+in the resolved graph. The complete lockfile still reports Native-only
+RUSTSEC-2026-0387; rustls-pemfile remains an unmaintained informational notice.
+No advisory was suppressed. npm audit reports zero findings. The current audit
+database revision/count are retained in ignored artifacts/cargo-audit.json.
+
+Release-profile independent-process tests now additionally cancel a partially
+written file while two other uploads finish with exact disk bytes, reject
+duplicate blocks, validate resume prefixes and existing-name protection, and
+check temporary cleanup. Mixed extensions include WAV, MP3, FLAC, MP4, JPG,
+PDF and unknown binary; these generated buffers verify opaque-byte transport,
+not media decoding. The separate real WAV/MP3 suite exercises media handling.
+
+The main MIT license is unchanged. Rechecked 339 inventoried packages and 599
+license texts with no missing files; the pinned Owly root LICENSE was also
+retrieved from upstream and is MIT. No GPL/AGPL declaration appears in the
+Windows inventory, and no GPL OWL source was identified in project sources.
+This remains a scoped provenance review, not a legal certification.
+
+The focused secret scan covered the working tree and 235 historical Git blobs
+before publication, with no matching private-key/token patterns or blobs over
+5 MiB. It is not exhaustive. No private signing material was generated or uploaded.
+The new GitHub repository is private. Required environment reviewers were
+rejected by the account plan, so the signing job is disabled. Private vulnerability
+reporting could not be enabled (404); SECURITY.md documents the available private
+collaborator reporting route without inventing a contact address.

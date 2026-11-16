@@ -176,9 +176,6 @@ pub(super) fn auth(
     if c.updating {
         return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));
     }
-    if c.updating {
-        return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));
-    }
     let d = c
         .devices
         .values()
