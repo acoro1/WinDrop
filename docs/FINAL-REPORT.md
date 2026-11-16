@@ -19,10 +19,15 @@ incomplete. No claim of invulnerability or original AirDrop interoperability.
 | Repository creation | Authorized acoro1 account verified through existing Git Credential Manager; no WinDrop repository was returned by authenticated lookup/list; private repository created and reused thereafter |
 | Source push | PROBADO: normal push and matching remote master SHA; no force push, reset or history replacement |
 | Version | 1.0.0-rc.1 in Cargo, npm, Tauri and visible desktop UI |
-| Release / tag | PENDIENTE: installer publication waits for the corrected GitHub Windows workflow; no stable publication authorized by these results |
-| Release URL | No published release at this report revision |
+| Release / tag | IMPLEMENTADO as a private prerelease draft; publication remains PENDIENTE while the corrected GitHub Windows workflow runs. No stable release. |
+| Release URL | Private draft: https://github.com/acoro1/WinDrop/releases/tag/untagged-25fc0c922e2c406fc699 ; not published at this revision |
 
-The original main MIT license remains unchanged. No generated installer, target,
+The original main MIT license remains unchanged. The draft has five uploaded assets: installer, SHA256SUMS.txt, dependency inventory,
+third-party notices and license texts. The four payload assets were downloaded
+again through authenticated GitHub access and all hashes matched SHA256SUMS.txt,
+including the installer hash below. This does not make it a published release.
+
+No generated installer, target,
 node_modules, private key or local evidence was added to normal Git history.
 Focused secret/large-file scanning covered the worktree and historical blobs;
 no matches were found. This is not an exhaustive secret scan.
@@ -58,6 +63,10 @@ signatures are separate mechanisms; a checksum substitutes for neither.
 
 Host: Windows 11 Home x64 10.0.22631; Rust/Cargo 1.99.1, Node 22.23.2, npm 10.8.0.
 Windows 10 is a target requirement, not a new physical verification result.
+The local WindowsPrincipal administrator-elevation check returned false; the
+local application/installer tests ran in this unelevated session. UI tests used
+owned directories and separate browser profiles, but the Rust backend used the
+current Windows account; this was not a separate Windows-account/VM test.
 
 | Check | Result |
 | --- | --- |
