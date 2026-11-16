@@ -34,6 +34,17 @@ try {
     if($LASTEXITCODE -ne 0){throw 'Real UI suite failed'}
     if($Large){node scripts/direct-integration.mjs --browser --large}else{node scripts/direct-integration.mjs --browser}
     if($LASTEXITCODE -ne 0){throw 'Real transfer suite failed'}
+    # Give the batch suite its own browser process/profile. Reusing an audio/download
+    # tab can leave Edge's renderer unresponsive during the next navigation.
+    if($browser -and !$browser.HasExited){Stop-Process -Id $browser.Id;[void]$browser.WaitForExit(5000)}
+    $browserArgs=@('--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-port=9224','--remote-debugging-address=127.0.0.1',('--user-data-dir="'+(Join-Path $session 'edge-batches')+'"'),'about:blank')
+    $browser=Start-Process -FilePath $edge -WindowStyle Hidden -ArgumentList $browserArgs -PassThru
+    $ready=$false
+    for($i=0;$i -lt 150;$i++){
+        try{$pages=Invoke-RestMethod http://127.0.0.1:9224/json/list;if($pages | Where-Object url -eq 'about:blank'){$ready=$true;break}}catch{}
+        Start-Sleep -Milliseconds 200
+    }
+    if(!$ready){throw 'Fresh batch test browser did not start'}
     node scripts/browser-batch-integration.mjs
     if($LASTEXITCODE -ne 0){throw 'Real browser batch suite failed'}
     node scripts/capture-screenshots.mjs
