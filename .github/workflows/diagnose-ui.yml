@@ -1,6 +1,12 @@
 name: Diagnose packaged Windows startup
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Hosted Windows image
+        type: choice
+        options: [windows-latest, windows-2022]
+        default: windows-latest
 permissions:
   contents: read
 jobs:
@@ -9,7 +15,7 @@ jobs:
     # GitHub requires push-level access to read unpublished draft releases.
     permissions:
       contents: write
-    runs-on: windows-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

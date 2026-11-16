@@ -2,9 +2,9 @@ name: Check WinDrop on Windows
 on:
   push:
     branches: ['**']
-    paths-ignore: ['**/*.md', 'docs/**']
+    paths-ignore: ['**/*.md', 'docs/**', '.github/workflows/diagnose-ui.yml']
   pull_request:
-    paths-ignore: ['**/*.md', 'docs/**']
+    paths-ignore: ['**/*.md', 'docs/**', '.github/workflows/diagnose-ui.yml']
 concurrency:
   group: windrop-check-${{ github.ref }}
   cancel-in-progress: true
