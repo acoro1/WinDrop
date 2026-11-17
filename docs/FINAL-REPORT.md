@@ -11,12 +11,14 @@ Fecha: 2026-11-17. **Versión de evaluación, no estable. La conectividad físic
 | Autor | Álvaro C. Gualda · [acoro1](https://github.com/acoro1) |
 | Repositorio | https://github.com/acoro1/WinDrop; PRIVATE confirmado por API autenticada; no se cambia visibilidad |
 | Commit final | Resolver con `git log -1 --format=%H -- docs/FINAL-REPORT.md`; el hash de un commit no puede incluirse literalmente en el propio contenido que determina ese hash. El tag de publicación identifica el código entregado y el recibo posterior documenta la publicación sin reescribir el tag. |
+| Código validado | 027c3b1d2d44c3430425a456b13d680a800d4d3f; push normal a origin/master, sin force push |
+| CI Windows | [Ejecución 44100223725](https://github.com/acoro1/WinDrop/actions/runs/44100223725): SUCCESS; trabajo desktop completado en 13 min 3 s sobre Windows Server 2022 |
 | Instalador | C:\Users\amcor\Desktop\Windrop\artifacts\WinDrop_1.0.0-rc.2_x64-setup.exe |
 | Salida NSIS | src-tauri/target/release/bundle/nsis/WinDrop_1.0.0-rc.2_x64-setup.exe |
 | SHA-256 | 71708C91CE39C2E216F186A12D2C22C39C611CAAD7AE8F3DE29364B30FDC97B6 |
 | Authenticode | NotSigned; no se presenta como firmado |
 | Actualizador | Deshabilitado: clave pública y endpoints vacíos; no se inventan claves ni firmas |
-| Publicación | Pendiente de completar los controles de entrega; véase el recibo al final de este informe |
+| Publicación | [Prerelease privada v1.0.0-rc.2](https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.2), publicada el 2026-11-17 a las 14:58:36 UTC; no es estable |
 
 El informe anterior se conserva en [FINAL-REPORT-1.0.0-rc.1.md](FINAL-REPORT-1.0.0-rc.1.md). No se modifican LICENSE ni los avisos obligatorios de terceros. El inventario vuelve a encontrar 339 paquetes, 599 textos de licencia y ninguna licencia ausente. No se añaden dependencias de producción, certificados raíz, drivers ni Npcap obligatorio para Direct.
 
@@ -102,4 +104,10 @@ Para la aceptación manual: usar el instalador indicado, abrir WinDrop normalmen
 
 ## Recibo de entrega
 
-Instalación y validación local completadas. Commit/push y CI de GitHub pendientes al preparar este commit. La publicación se registrará en un recibo posterior; no se declara estable.
+Instalación y validación local completadas. Código publicado mediante push normal en **027c3b1d2d44c3430425a456b13d680a800d4d3f**. El tag anotado **v1.0.0-rc.2** apunta a ese commit; no se ha movido ni reescrito. Este recibo posterior actualiza únicamente documentación.
+
+CI **44100223725** terminó con SUCCESS para ese SHA: comprobaciones frontend/UI, formato/check/Clippy, Rust por defecto y Native experimental, lotes Release, auditorías, licencias, compilación NSIS, instalación/desinstalación y flujos reales de WebView2/Edge. El entorno alojado valida loopback y no constituye una prueba física de Wi-Fi, Ethernet ni Safari.
+
+La [prerelease](https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.2) está publicada con isDraft=false e isPrerelease=true. Visibilidad PRIVATE confirmada de nuevo después de publicar. Se descargaron otra vez los cinco assets autenticados (instalador, SHA256SUMS.txt, inventario, avisos y licencias) y todos coinciden byte a byte con los locales. El instalador descargado conserva **4.493.910 bytes** y SHA-256 **71708C91CE39C2E216F186A12D2C22C39C611CAAD7AE8F3DE29364B30FDC97B6**. Recibos locales: artifacts/rc2-published-release.json y artifacts/rc2-release-verification.json.
+
+No se ha publicado latest.json ni firma de actualizador, no se ha presentado Authenticode como válido y no se declara solucionada/verificada la conectividad física con Safari. No se modificaron reglas del firewall ni perfiles de red. Windows no se apagó ni reinició.

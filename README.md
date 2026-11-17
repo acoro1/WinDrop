@@ -55,7 +55,7 @@ The owner previously reported Windows/iPhone single-file transfers.
 Repository: [acoro1/WinDrop](https://github.com/acoro1/WinDrop), currently private.
 Authorized users can obtain the [1.0.0-rc.2 evaluation prerelease](https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.2).
 The published installer is unsigned, with automatic updates disabled.
-[The previous rc.1 Windows CI run passed](https://github.com/acoro1/WinDrop/actions/runs/43958244711).
+[The rc.2 Windows CI run passed](https://github.com/acoro1/WinDrop/actions/runs/44100223725).
 The exact publication state, local installer and hash are recorded in
 [FINAL-REPORT.md](docs/FINAL-REPORT.md).
 Run the NSIS installer as the current user; it includes shortcuts, uninstaller
