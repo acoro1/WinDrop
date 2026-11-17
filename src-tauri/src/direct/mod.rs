@@ -2,6 +2,7 @@
 pub mod commands;
 pub use crate::transport::Transfer;
 mod bundle;
+pub mod firewall;
 mod http;
 pub mod network;
 #[cfg(test)]

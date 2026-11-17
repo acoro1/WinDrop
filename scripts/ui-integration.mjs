@@ -34,7 +34,8 @@ try{
   await until(()=>evaluate(`!document.getElementById('direct-settings-dialog').open`));
   const first=join(folder,'first'),next=join(folder,'next');await mkdir(first,{recursive:true});await mkdir(next,{recursive:true});
   await invoke('direct_configure',{settings:{...original,destination:first,tlsCert:null,tlsKey:null,hostname:''}});
-  const address=process.env.WINDROP_LAN_IP||'192.168.1.130';
+  const interfaces=await invoke('direct_interfaces');
+  const address=process.env.WINDROP_LAN_IP||interfaces.find(i=>i.recommended)?.address||'127.0.0.1';
   await until(()=>evaluate(`Array.from(document.getElementById('direct-interface').options).some(o=>o.value===${JSON.stringify(address)})`));
   await until(()=>evaluate(`document.getElementById('direct-destination').value.includes('first')`));
   await evaluate(`document.getElementById('direct-interface').value=${JSON.stringify(address)};document.getElementById('direct-interface').dispatchEvent(new Event('change'));document.getElementById('direct-port').value='29876'`);

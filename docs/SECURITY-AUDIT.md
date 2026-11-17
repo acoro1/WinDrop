@@ -234,7 +234,25 @@ draft visibility to push-level access; the job is restricted to trusted master,
 does not persist checkout credentials and exposes its token only to download.
 It does not receive Tauri/Authenticode keys.
 
-## Final delivery receipt
+## rc.3 follow-up — 2026-11-17
+
+The installed production path originally lacked its own inbound permission;
+only the debug executable was allowed. A reviewed, UAC-authorized exact-path
+Private/TCP/local-subnet/interface rule is now verified. The inspector accounts
+for rule user scope: an unrelated user's block must not be attributed to this
+listener. Global firewall, network profiles and unrelated rules remain intact.
+Mutation rechecks ownership, current scope and caller lifetime. Removal is
+implemented but the elevated removal/recreation test did not complete UAC and
+is not claimed as passed. Physical remote/Safari reachability remains unverified.
+
+A genuine signed A → B test passed in a separate installation, including
+tampered payload, invalid signature and signed-version rejection. Production
+updating remains fail-closed pending anonymous distribution and recoverable key
+custody. No test keys, private TLS keys or credentials are shipped. The current
+audit finds no advisory in shipped production dependencies; chrono and
+rustls-pemfile retain unmaintained notices. See the current final report.
+
+## Historical rc.1 final delivery receipt
 
 Full Windows Server 2022 CI run 43958244711 passed, including the independently
 built installer and real production UI/transfer flows. The exact delivered

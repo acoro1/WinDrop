@@ -1,6 +1,8 @@
-param([string]$Installer='artifacts/WinDrop_1.0.0-rc.2_x64-setup.exe',[switch]$Resume,[string]$PreviousBackup)
+param([string]$Installer,[switch]$Resume,[string]$PreviousBackup)
 $ErrorActionPreference='Stop'
 $workspace=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$candidateVersion=(Get-Content (Join-Path $workspace 'package.json') -Raw | ConvertFrom-Json).version
+if(!$Installer){$Installer="artifacts/WinDrop_$($candidateVersion)_x64-setup.exe"}
 $entry=Get-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/WinDrop
 $target=[IO.Path]::GetFullPath($entry.InstallLocation.Trim('"'))
 # This runner upgrades only the existing test-owned registered installation.
@@ -32,7 +34,7 @@ function Run-Node([string]$Script){& node $Script;if($LASTEXITCODE -ne 0){throw 
 Push-Location $workspace
 try{
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9226 --remote-debugging-address=127.0.0.1'
-    $env:WINDROP_CDP_PORT='9226';$env:WINDROP_SMOKE_REPORT=Join-Path $workspace 'artifacts\rc2-installed-smoke.json'
+    $env:WINDROP_CDP_PORT='9226';$env:WINDROP_SMOKE_REPORT=Join-Path $workspace "artifacts\installed-smoke-$candidateVersion.json"
     [Environment]::SetEnvironmentVariable('WEBVIEW2_USER_DATA_FOLDER',$null,'Process')
     $app=Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
     Wait-App;Run-Node 'scripts/release-smoke.mjs'
@@ -46,7 +48,7 @@ try{
     Wait-App;Run-Node 'scripts/connection-auto-integration.mjs'
     $version=(Get-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/WinDrop).DisplayVersion
     $result=@{passed=$true;fromVersion=(Get-Item -LiteralPath (Join-Path $backup 'windrop.exe')).VersionInfo.ProductVersion;version=$version;target=$target;backup=$backup;resources=$resources.Count;binaryMatchesReleaseExceptBundleMarker=$true;normalInstalledStartup=$true;installedDirectLan=$true;personalJsonFilesPreserved=$baseline.Count;installerSha256=(Get-FileHash -LiteralPath $installerPath).Hash;physicalSafari=$false;firewallChanged=$false;interactiveWizardTested=$false}
-    $result | ConvertTo-Json | Set-Content artifacts/rc2-installation-upgrade.json -Encoding utf8
+    $result | ConvertTo-Json | Set-Content "artifacts/installed-validation-$candidateVersion.json" -Encoding utf8
     $result | ConvertTo-Json
 }finally{
     if($app -and !$app.HasExited){[void]$app.CloseMainWindow();if(!$app.WaitForExit(10000)){Write-Warning 'Owned installed test remains running'}}

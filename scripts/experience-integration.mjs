@@ -19,10 +19,12 @@ try{
  await c.evaluate(`document.querySelector('a[href="#settings"]').click()`);assert(await c.evaluate(`document.getElementById('direct-settings-dialog').open&&!document.getElementById('direct-interface').closest('details').open&&!document.getElementById('direct-settings-dialog').contains(document.getElementById('update-check'))`));await shot('settings-es');
  await c.evaluate(`document.getElementById('direct-settings-dialog').close()`);
  await language('en');const marker=String(Date.now());const injection=await c.call('Page.addScriptToEvaluateOnNewDocument',{source:`window.__experienceReload=${JSON.stringify(marker)}`});await c.call('Page.reload');await until(()=>c.evaluate(`window.__experienceReload===${JSON.stringify(marker)}&&document.documentElement.lang==='en'&&document.getElementById('direct-language')?.value==='en'`));await c.call('Page.removeScriptToEvaluateOnNewDocument',{identifier:injection.identifier});
- await c.evaluate(`document.getElementById('direct-help-open').click()`);assert(await c.evaluate(`document.getElementById('direct-help-dialog').open&&document.getElementById('direct-firewall-result').textContent===''`));
- // UI rejects a missing checkbox without asking UAC or calling the mutation command.
- await c.evaluate(`document.getElementById('direct-firewall-apply').click()`);assert(await c.evaluate(`document.getElementById('direct-firewall-result').textContent.includes('Check the box')`));
+ const permissionBefore=await c.invoke('direct_firewall_status');
+ await c.evaluate(`document.getElementById('direct-help-open').click()`);assert(await c.evaluate(`document.getElementById('direct-help-dialog').open`));
+ await until(()=>c.evaluate(`!!document.getElementById('direct-firewall-scope').textContent`));
+ assert(await c.evaluate(`document.getElementById('direct-firewall-apply').disabled`),'No creation action while Direct is stopped');
  const refused=await c.invoke('direct_network_permission',{consent:false}).then(()=>false,()=>true);assert(refused);
+ assert.deepEqual((await c.invoke('direct_firewall_status')).ownedRules,permissionBefore.ownedRules);
  await c.evaluate(`document.getElementById('direct-help-dialog').close()`);
  await language('es');
  await writeFile(folder+'/result.json',JSON.stringify({passed:true,release:true,networkRecommendation:true,languageLiveChange:true,languagePersistence:true,separateUpdates:true,disabledUpdater:true,advancedSettingsCollapsed:true,firewallWithoutConsentRefused:true,physicalSafari:false},null,2));

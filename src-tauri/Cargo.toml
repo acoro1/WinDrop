@@ -1,6 +1,6 @@
 [package]
 name = "windrop"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 description = "Original file transfers over your local network"
 authors = ["WinDrop contributors"]
 edition = "2021"

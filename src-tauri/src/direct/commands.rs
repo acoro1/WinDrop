@@ -12,28 +12,43 @@ pub async fn direct_interfaces() -> Result<Vec<Interface>, String> {
 }
 
 #[tauri::command]
-pub async fn direct_firewall_status() -> Result<network::FirewallStatus, String> {
-    tauri::async_runtime::spawn_blocking(network::firewall_status)
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn direct_firewall_status(
+    state: tauri::State<'_, DirectTransport>,
+) -> Result<firewall::Status, String> {
+    let snapshot = state.snapshot()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        firewall::inspect(snapshot.listen_address.filter(|_| snapshot.running))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn direct_network_permission(
     state: tauri::State<'_, DirectTransport>,
     consent: bool,
-) -> Result<(), String> {
+    plan_id: Option<String>,
+    remove: Option<bool>,
+) -> Result<firewall::Status, String> {
+    if !consent {
+        return Err("Network permission requires explicit consent".into());
+    }
     let snapshot = state.snapshot()?;
-    let bound = snapshot
-        .listen_address
-        .filter(|_| snapshot.running)
-        .ok_or("Start Direct first")?;
-    let std::net::IpAddr::V4(ip) = bound.ip() else {
-        return Err("IPv4 required".into());
-    };
-    tauri::async_runtime::spawn_blocking(move || network::authorize(ip, bound.port(), consent))
-        .await
-        .map_err(|e| e.to_string())?
+    let bound = snapshot.listen_address.filter(|_| snapshot.running);
+    if remove.unwrap_or(false)
+        && snapshot
+            .transfers
+            .iter()
+            .any(|t| !super::terminal(&t.phase))
+    {
+        return Err("Finish transfers before removing network permission".into());
+    }
+    let plan_id = plan_id.ok_or("Review network permission scope first")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        firewall::mutate(bound, consent, &plan_id, remove.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

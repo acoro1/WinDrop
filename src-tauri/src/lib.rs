@@ -358,6 +358,10 @@ fn cancel_capture(state: tauri::State<'_, AppState>) -> Result<bool, String> {
 }
 
 pub fn run() {
+    if std::env::args().any(|arg| arg == "--remove-network-permission") {
+        let _ = direct::firewall::uninstall_prompt();
+        return;
+    }
     tauri::Builder::default()
         .manage(AppState::default())
         .plugin(tauri_plugin_dialog::init())

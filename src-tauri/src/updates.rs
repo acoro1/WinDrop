@@ -10,6 +10,38 @@ fn secure_client(builder: reqwest_updater::ClientBuilder) -> reqwest_updater::Cl
     builder.https_only(true)
 }
 
+fn configured_client(
+    builder: reqwest_updater::ClientBuilder,
+    validation: bool,
+) -> reqwest_updater::ClientBuilder {
+    let builder = secure_client(builder);
+    // Only the explicitly built validation binary can pin its loopback test CA.
+    // No OS roots are installed and the production feature set contains no override.
+    #[cfg(feature = "integration-harness")]
+    if validation {
+        if let Some(pem) = option_env!("WINDROP_VALIDATION_CA_PEM") {
+            if let Ok(cert) = reqwest_updater::Certificate::from_pem(pem.as_bytes()) {
+                return builder.add_root_certificate(cert).no_proxy();
+            }
+        }
+    }
+    let _ = validation;
+    builder
+}
+
+fn download_error(error: tauri_plugin_updater::Error) -> String {
+    use tauri_plugin_updater::Error;
+    let category = match &error {
+        Error::Minisign(_)
+        | Error::Base64(_)
+        | Error::SignatureUtf8(_)
+        | Error::SignedVersionMismatch { .. }
+        | Error::MissingSignedVersion => "UPDATE_SIGNATURE_REJECTED",
+        _ => "UPDATE_DOWNLOAD_FAILED",
+    };
+    format!("{category}: {error}")
+}
+
 #[derive(Default)]
 pub struct Updates(Mutex<Cache>);
 #[derive(Default)]
@@ -40,19 +72,21 @@ pub async fn updates_check(
     app: tauri::AppHandle,
     state: tauri::State<'_, Updates>,
     check_remote: Option<bool>,
+    manual: Option<bool>,
 ) -> Result<Status, String> {
     let mut cache = state.0.lock().await;
     let enabled = configured(&app);
     if enabled
         && check_remote.unwrap_or(true)
-        && cache
-            .checked
-            .is_none_or(|at| at.elapsed() >= Duration::from_secs(900))
+        && cache.checked.is_none_or(|at| {
+            at.elapsed() >= Duration::from_secs(if manual.unwrap_or(false) { 2 } else { 900 })
+        })
     {
         cache.checked = Some(Instant::now()); // Also throttle network failures.
+        let validation = app.config().identifier == "org.windrop.updater-validation";
         cache.update = app
             .updater_builder()
-            .configure_client(secure_client)
+            .configure_client(move |builder| configured_client(builder, validation))
             .version_comparator(|current, release| release.version > current)
             .timeout(Duration::from_secs(20))
             .build()
@@ -91,7 +125,9 @@ pub async fn updates_install(
         .as_ref()
         .ok_or("Busca una actualización válida antes de instalar")?;
     let direct = app.state::<crate::direct::DirectTransport>();
-    direct.begin_update()?;
+    direct
+        .begin_update()
+        .map_err(|e| format!("UPDATE_TRANSFER_BUSY: {e}"))?;
     let result = async {
         let mut done = 0u64;
         let bytes = update
@@ -108,7 +144,7 @@ pub async fn updates_install(
                 },
             )
             .await
-            .map_err(|e| format!("Descarga o firma rechazada: {e}"))?;
+            .map_err(download_error)?;
         let _ = app.emit("update-progress", serde_json::json!({"phase":"installing"}));
         direct.stop();
         update
@@ -123,6 +159,17 @@ pub async fn updates_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn distinguishes_signature_errors_from_download_errors() {
+        assert!(
+            download_error(tauri_plugin_updater::Error::MissingSignedVersion)
+                .starts_with("UPDATE_SIGNATURE_REJECTED:")
+        );
+        assert!(
+            download_error(tauri_plugin_updater::Error::Network("offline".into()))
+                .starts_with("UPDATE_DOWNLOAD_FAILED:")
+        );
+    }
     use axum::{response::Redirect, routing::get, Router};
     use std::sync::{
         atomic::{AtomicUsize, Ordering},

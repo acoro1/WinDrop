@@ -5,8 +5,11 @@ Scan a QR code, compare the pairing code and approve the device on Windows.
 **WinDrop Direct uses ordinary LAN networking, not Apple's AirDrop protocol.**
 No account or cloud storage is needed.
 
-**1.0.0-rc.2 is a release candidate, not a verified stable release.**
-Distribution signing configuration and a real signed upgrade remain pending.
+**1.0.0-rc.3 is an evaluation candidate, not a verified stable release.**
+The installed executable now has a verified, narrowly scoped production firewall permission.
+Physical Safari access remains pending. A real signed A → B upgrade passed in a
+separate test installation; production updates remain disabled until recoverable
+signing custody and anonymous artifact distribution are established.
 Read [the final report](docs/FINAL-REPORT.md) for exact verification results.
 
 ## Actual application screenshots
@@ -53,9 +56,8 @@ The owner previously reported Windows/iPhone single-file transfers.
 **Physical Safari/iPad/Mac verification of the new batch/ZIP path is pending.**
 
 Repository: [acoro1/WinDrop](https://github.com/acoro1/WinDrop), currently private.
-Authorized users can obtain the [1.0.0-rc.2 evaluation prerelease](https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.2).
+Authorized users can obtain evaluation packages from the private Releases page.
 The published installer is unsigned, with automatic updates disabled.
-[The rc.2 Windows CI run passed](https://github.com/acoro1/WinDrop/actions/runs/44100223725).
 The exact publication state, local installer and hash are recorded in
 [FINAL-REPORT.md](docs/FINAL-REPORT.md).
 Run the NSIS installer as the current user; it includes shortcuts, uninstaller
@@ -66,7 +68,8 @@ disable SmartScreen, Defender or the firewall. See [installation](docs/INSTALLAT
 
 1. Open WinDrop on a trusted private network. WinDrop selects a physical LAN automatically; Ethernet works with phones on Wi-Fi too.
 2. Enable the connection. Configure trusted HTTPS, or explicitly accept the unencrypted HTTP warning for this private network. Authorized networks can reconnect automatically.
-3. Activate Direct, scan the QR, compare both codes and approve on Windows.
+3. If shown, choose **Allow connections on this network**, review the exact scope,
+   authorize Windows UAC, then scan the QR, compare both codes and approve on Windows.
 4. Windows → browser: select/drop several originals; prepare individual downloads
    or choose **Preparar todos como ZIP**, then **Descargar ZIP**.
 5. Browser → Windows: select several files, request the batch, then accept on

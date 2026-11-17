@@ -26,7 +26,7 @@ export function mountUpdates(container: HTMLElement) {
         busy = true;
         (el('update-check') as HTMLButtonElement).disabled = true;
         try {
-            const s = await invoke<Status>('updates_check', { checkRemote: manual || auto.checked });
+            const s = await invoke<Status>('updates_check', { checkRemote: manual || auto.checked, manual });
             available = s;
             el('update-status').textContent = !s.configured ? translate('Las actualizaciones integradas no están disponibles: falta la configuración de firmas del distribuidor.') : s.version ? tr `Nueva versión disponible: ${s.version}` : translate('Sin versiones nuevas.');
             auto.disabled = !s.configured;
@@ -68,8 +68,9 @@ export function mountUpdates(container: HTMLElement) {
         try {
             await invoke('updates_install', { consent: true });
         }
-        catch {
-            el('update-progress').textContent = translate('No se pudo instalar. Comprueba que las transferencias hayan terminado y vuelve a buscar actualizaciones.');
+        catch(error) {
+            const detail=String(error);
+            el('update-progress').textContent = translate(detail.includes('UPDATE_SIGNATURE_REJECTED')?'La firma de la actualización no es válida. No se ha instalado el paquete.':detail.includes('UPDATE_TRANSFER_BUSY')?'Termina o cancela las transferencias antes de instalar la actualización.':detail.includes('UPDATE_DOWNLOAD_FAILED')?'No se pudo descargar la actualización. Comprueba la conexión e inténtalo de nuevo.':'No se pudo instalar. Comprueba que las transferencias hayan terminado y vuelve a buscar actualizaciones.');
         }
         finally {
             busy = false;

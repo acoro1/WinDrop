@@ -12,7 +12,8 @@ The dedicated Updates sidebar view is separate from general Settings. A persiste
 is read three seconds after startup; remote checks run only when authorized by this
 preference or requested manually, then at six-hour intervals. Unconfigured builds
 disable check/install and explain the missing distribution signatures. An async backend mutex serializes checks/installs. Queries,
-including failures, are throttled for 15 minutes per process. Network errors
+including failures, are throttled for 15 minutes per process for automatic checks;
+manual retries have a two-second minimum interval. Network errors
 never prevent transfers. Notes render as text. UI shows installed version, release notes, bytes, signature
 verification and installation/error states. The download-finished event occurs
 before signature verification; installation is shown only after verification.
@@ -31,9 +32,20 @@ Base configuration disables updater artifacts and supplies no endpoint/fake key.
 This is fail-closed preparation, not a verified updatable release. The verified
 repository is acoro1/WinDrop (private). No signing-key environment variables,
 managed distribution vault or verified recoverable backup were established.
-No distribution private key was generated: this execution cannot guarantee the
+No production distribution private key was generated: this execution cannot guarantee the
 required protected custody and future recovery. No private keys were searched
 for or printed. Update activation remains BLOCKED pending that intervention.
+
+In rc.3, a real signed installation A → B **passed** using a disposable official
+Tauri identity, separate application ID/product/install directory and pinned
+loopback HTTPS test CA. Tampered packages, invalid signatures and mismatched
+signed versions were rejected; an unfinished transfer blocked installation;
+preferences and Direct worked after the successful upgrade. No Windows trust
+roots were installed. This verifies the integration, not a production update
+feed. The shipped default executable contains no test CA or endpoint override.
+See [UPDATE-DISTRIBUTION.md](UPDATE-DISTRIBUTION.md) for reproduction, key recovery
+requirements and the prepared public-artifact/private-source strategy. Public
+artifact publication requires separate authorization and has not occurred.
 
 1. The maintainer generates a real key with npx tauri signer generate, using an
    output path OUTSIDE this repository/artifacts/installer. Protect its password

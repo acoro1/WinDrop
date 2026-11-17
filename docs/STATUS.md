@@ -1,5 +1,19 @@
 # Estado verificable de WinDrop
 
+## 1.0.0-rc.3 — 2026-11-17
+
+La regla inicial apuntaba solo al ejecutable debug; la instalación real carecía
+de permiso con entrada bloqueada por defecto. Se creó y verificó con UAC una
+regla exacta para el programa instalado, Private, TCP 29876 y su subred/interfaz.
+El instalador rc.3 y sus transferencias se verificaron localmente. No hay
+evidencia de un cliente remoto ni de Safari físico: su aceptación sigue pendiente.
+
+La actualización firmada A → B pasó en un producto de prueba separado. El
+actualizador de producción permanece BLOQUEADO por distribución anónima y
+custodia recuperable de claves pendientes. No se declara el proyecto terminado.
+La eliminación/recreación elevada de permisos también necesita completar UAC.
+Consultar [FINAL-REPORT.md](FINAL-REPORT.md) para pruebas y entregables actuales.
+
 ## 1.0.0-rc.2 — 2026-11-17
 
 La entrega actual incorpora selección automática de redes físicas privadas,

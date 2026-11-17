@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.0-rc.3 — 2026-11-17
+
+Evaluation candidate; external LAN/Safari acceptance and production update distribution remain pending.
+
+- Demonstrate and correct the missing installed-executable permission: the original WinDrop rule targeted only target/debug while default inbound traffic was blocked.
+- Inspect effective application/profile/port/subnet/interface and user-scoped firewall policy. Show the exact permission plan, require explicit consent and UAC, verify changes, and manage only reviewed WinDrop-owned rules. Include optional uninstall cleanup; never change network profiles or global security.
+- Bind permission requests to the requesting app lifecycle, reject stale plans, avoid duplicate grants and preserve unrelated rules. Public networks and unknown/blocked policy have distinct connection states.
+- Distinguish server startup from externally verified reachability; clarify browser network, TLS and expired-session errors in Spanish and English.
+- Verify a genuine official Tauri signed A → B upgrade in a separate installed test product over HTTPS, including manipulated packages/signatures/versions, active-transfer protection and preference preservation. Keep the production updater disabled: private assets are not anonymous and recoverable production-key custody is not established.
+- Validate the final installed NSIS payload, embedded resources, automatic LAN/QR, UI/preferences, >2 GiB transfer, 20-file browser batches, streamed ZIP and cancellation without a development server.
+
+
 ## 1.0.0-rc.2 — 2026-11-17
 
 Evaluation prerelease; physical Safari acceptance remains pending.

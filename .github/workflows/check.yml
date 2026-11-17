@@ -32,6 +32,7 @@ jobs:
       - run: node scripts/build-direct.mjs --check
       - run: npm run web:build
       - run: npm run test:ui
+      - run: powershell -NoProfile -File scripts/test-firewall-policy.ps1
       - run: npm audit --audit-level=high
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml

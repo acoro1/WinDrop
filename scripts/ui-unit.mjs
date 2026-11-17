@@ -75,3 +75,14 @@ test('Cambio de red: conserva transferencias, oculta invitación antigua y esper
   assert.equal(networkChange(false,previous,[],false),'keep');
   assert.equal(networkChange(true,previous,[],false,'127.0.0.1'),'keep','A later listener must not inherit an earlier managed network identity');
 });
+
+const connectionCompiled=await build({entryPoints:['shared/connection.ts'],bundle:true,write:false,format:'esm',platform:'node'});
+const {connectionLabel}=await import(`data:text/javascript;base64,${Buffer.from(connectionCompiled.outputFiles[0].text).toString('base64')}`);
+test('No anuncia disponibilidad cuando el servidor está detenido o falta permiso',()=>{
+  assert.equal(connectionLabel(false,false,'allowed',0),'○ Conexión desactivada');
+  assert.equal(connectionLabel(true,false,'permissionRequired',0),'Se necesita permiso de red');
+  for(const status of ['blocked','policyBlocked','public'])assert.equal(connectionLabel(true,false,status,0),'No se puede conectar');
+  assert.equal(connectionLabel(true,false,'allowed',0),'Esperando dispositivo');
+  assert.equal(connectionLabel(true,false,'allowed',1),'Dispositivo conectado');
+  assert.equal(connectionLabel(false,true,undefined,0),'Preparando conexión');
+});

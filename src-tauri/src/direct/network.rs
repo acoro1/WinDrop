@@ -56,7 +56,7 @@ pub fn rank(mut items: Vec<Interface>) -> Vec<Interface> {
     items
 }
 #[cfg(windows)]
-fn powershell(script: &str) -> Result<String, String> {
+pub(super) fn powershell(script: &str) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
     let output = std::process::Command::new(powershell_path())
         .creation_flags(0x08000000)
@@ -78,7 +78,7 @@ fn powershell(script: &str) -> Result<String, String> {
         .to_owned())
 }
 #[cfg(windows)]
-fn powershell_path() -> std::path::PathBuf {
+pub(super) fn powershell_path() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()))
         .join("System32/WindowsPowerShell/v1.0/powershell.exe")
 }
@@ -115,45 +115,6 @@ pub fn interfaces() -> Result<Vec<Interface>, String> {
     #[cfg(not(windows))]
     {
         Ok(Vec::new())
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FirewallStatus {
-    executable: String,
-    inspection: String,
-}
-pub fn firewall_status() -> Result<FirewallStatus, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    #[cfg(windows)]
-    let inspection = powershell(&format!("$ErrorActionPreference='Stop'; @(Get-NetFirewallApplicationFilter -PolicyStore ActiveStore | Where-Object Program -eq '{}' | Get-NetFirewallRule | Select-Object DisplayName,Enabled,Direction,Action,Profile) | ConvertTo-Json -Compress", exe.display().to_string().replace('\'', "''")))?;
-    #[cfg(not(windows))]
-    let inspection = String::new();
-    Ok(FirewallStatus {
-        executable: exe.display().to_string(),
-        inspection,
-    })
-}
-pub fn authorize(address: Ipv4Addr, port: u16, consent: bool) -> Result<(), String> {
-    if !consent {
-        return Err("Network permission requires explicit consent".into());
-    }
-    #[cfg(windows)]
-    {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        // Fixed embedded code: never elevate a script from a user-writable file.
-        let script = include_str!("permission.ps1")
-            .replace("__EXE__", &exe.display().to_string().replace('\'', "''"))
-            .replace("__ADDRESS__", &address.to_string())
-            .replace("__PORT__", &port.to_string());
-        let wrapper = format!("$script='{}'; $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script)); $p=Start-Process -FilePath '{}' -WindowStyle Hidden -Verb RunAs -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',$encoded) -Wait -PassThru; if($p.ExitCode -ne 0){{throw 'Network permission was not applied. Review the Private network and administrator policy.'}}", script.replace('\'', "''"), powershell_path().display());
-        powershell(&wrapper).map(|_| ())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (address, port);
-        Err("Windows only".into())
     }
 }
 
@@ -201,6 +162,5 @@ mod tests {
             "192.168.2.2"
         );
         assert!(!rank(vec![adapter("VPN", false, "10.0.0.1")])[0].recommended);
-        assert!(authorize(Ipv4Addr::LOCALHOST, 29876, false).is_err());
     }
 }

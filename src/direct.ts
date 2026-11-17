@@ -1,6 +1,7 @@
 import { errorMessage, messageKey, mountLanguage, t as translate, tr, H } from '../shared/i18n';
 import { version as appVersion } from '../package.json';
 import { networkChange } from '../shared/network';
+import { connectionLabel } from '../shared/connection';
 import { mountUpdates } from './updates';
 import { batchProgress } from '../shared/batch';
 import { invoke } from '@tauri-apps/api/core';
@@ -17,6 +18,7 @@ type NetworkInterface = {
     recommended: boolean;
     networkId: string;
 };
+type Firewall={scope:{executable:string;address:string;port:number;interfaceAlias:string;profile:string;subnet:string;edgeTraversal:string};status:string;ownedRules:{name:string;program:string;ports:string[];local:string[];remote:string[]}[];allowRules:string[];blockingRules:string[];otherExecutablePaths:string[];planId:string};
 type Settings = {
     destination: string;
     quotaBytes: number;
@@ -85,7 +87,7 @@ const securityText = ('HTTP no cifra archivos ni sesiones. Cualquier persona con
 export function mountDirect(container: HTMLElement, isActive: () => boolean) {
     container.innerHTML = H(`
   <div class="direct-topbar"><div class="toolbar"><span id="direct-state" class="badge">Detenido</span><button id="direct-security" class="security-indicator" aria-haspopup="dialog">◇ Seguridad</button></div><div class="toolbar"><button id="direct-history-open">Historial</button><button id="direct-settings-open">Ajustes</button></div></div>
-  <button id="direct-help-open" class="text-button">Solucionar conexión</button><p id="direct-message" class="status-message" role="status" aria-live="polite"></p>
+  <button id="direct-permission-open" hidden>Permitir conexiones en esta red</button><button id="direct-help-open" class="text-button">Solucionar conexión</button><p id="direct-message" class="status-message" role="status" aria-live="polite"></p>
   <div class="direct-grid">
     <section class="panel connect-card"><div class="eyebrow">01 / Conectar</div><h2>Un dispositivo, a un escaneo.</h2><p class="card-description">Escanea con la cámara del móvil.</p>
       <div id="direct-qr" class="qr-box"><span class="qr-placeholder" aria-hidden="true">▦</span><small>Tu QR aparecerá aquí</small></div>
@@ -101,7 +103,7 @@ export function mountDirect(container: HTMLElement, isActive: () => boolean) {
   </div>
   <section id="direct-active-section" class="panel section-gap" hidden><div class="panel-heading"><h2>En movimiento</h2><span id="direct-transfer-count" class="muted"></span></div><p id="direct-batch-status"></p><progress id="direct-batch-progress" max="100" value="0" aria-label="Progreso global"></progress><div class="toolbar"><button id="direct-accept-all">Aceptar pendientes</button><button id="direct-cancel-all">Cancelar pendientes</button></div><div id="direct-transfers"></div></section>
   <section id="direct-updates" class="panel" hidden></section>
-  <dialog id="direct-help-dialog"><div class="dialog-heading"><h2>Solucionar conexión</h2><button data-close aria-label="Cerrar">×</button></div><ol><li>Conecta el PC y el móvil a la misma red. El PC puede usar Ethernet.</li><li>Evita redes de invitados y comprueba si tu VPN impide conexiones locales.</li><li>Activa la conexión y escanea un QR nuevo con la cámara del móvil.</li><li>Si Windows pide permiso de red, permite únicamente tu red privada de confianza.</li></ol><p>Una comprobación desde este PC no confirma que Safari pueda conectarse.</p><button id="direct-help-probe">Comprobar conexión</button><p id="direct-help-result" role="status"></p><details><summary>Permiso de red de Windows</summary><p>Permite este ejecutable y puerto solo en la interfaz y subred privada actuales. Windows pedirá autorización de administrador. No modifica reglas existentes ni permite acceso desde Internet.</p><button id="direct-firewall-inspect">Revisar permiso actual</button><pre id="direct-firewall-result"></pre><label class="check-line"><input type="checkbox" id="direct-firewall-consent">Autorizo crear este permiso limitado en mi red privada.</label><button id="direct-firewall-apply">Configurar permiso de red…</button></details></dialog>
+  <dialog id="direct-help-dialog"><div class="dialog-heading"><h2>Solucionar conexión</h2><button data-close aria-label="Cerrar">×</button></div><ol><li>Conecta el PC y el móvil a la misma red. El PC puede usar Ethernet.</li><li>Evita redes de invitados y comprueba si tu VPN impide conexiones locales.</li><li>Activa la conexión y escanea un QR nuevo con la cámara del móvil.</li><li>Si Windows pide permiso de red, permite únicamente tu red privada de confianza.</li></ol><p>Una comprobación desde este PC no confirma que Safari pueda conectarse.</p><button id="direct-help-probe">Comprobar conexión</button><p id="direct-help-result" role="status"></p><details><summary>Permiso de red de Windows</summary><p>Permite este ejecutable y puerto solo en la interfaz y subred privada actuales. Windows pedirá autorización de administrador. No modifica reglas existentes ni permite acceso desde Internet.</p><button id="direct-firewall-inspect">Revisar permiso actual</button><pre id="direct-firewall-scope"></pre><p id="direct-firewall-status" role="status"></p><pre id="direct-firewall-result"></pre><label class="check-line"><input type="checkbox" id="direct-firewall-consent">Autorizo modificar únicamente los permisos de WinDrop mostrados.</label><button id="direct-firewall-apply">Permitir conexiones en esta red</button><button id="direct-firewall-remove" hidden>Eliminar permiso de WinDrop</button></details></dialog>
   <dialog id="direct-history-dialog" aria-labelledby="history-title"><div class="dialog-heading"><h2 id="history-title">Historial</h2><button class="icon-button" data-close aria-label="Cerrar historial">×</button></div><p>Las últimas transferencias y su resultado real.</p><div id="direct-history"></div></dialog>
   <dialog id="direct-settings-dialog" aria-labelledby="settings-title"><div class="dialog-heading"><h2 id="settings-title">Ajustes</h2><button class="icon-button" data-close aria-label="Cerrar ajustes">×</button></div>
     <h3>Ajustes generales</h3><label>Idioma<select id="direct-language"></select></label><label>Apariencia<select id="direct-theme" aria-label="Tema de la aplicación"></select></label><label class="check-line"><input type="checkbox" id="direct-auto">Conectar automáticamente en redes autorizadas</label><label class="check-line"><input type="checkbox" id="direct-notifications">Mostrar notificaciones</label><h3 class="section-gap">Recepción</h3><label>Carpeta actual<input id="direct-destination" readonly></label><p class="technical">Cámbiala desde Recibir. Los archivos ya aceptados conservan su carpeta original.</p>
@@ -176,37 +178,36 @@ export function mountDirect(container: HTMLElement, isActive: () => boolean) {
             el('direct-help-result').textContent = translate('Activa la conexión y comprueba que ambos dispositivos estén en la misma red.');
         }
     };
-    el('direct-firewall-inspect').onclick = async () => {
-        try {
-            const result = await invoke<{
-                executable: string;
-                inspection: string;
-            }>('direct_firewall_status');
-            el('direct-firewall-result').textContent = result.executable + '\n' + (result.inspection || translate('No se encontró un permiso para este ejecutable.'));
-        }
-        catch {
-            el('direct-firewall-result').textContent = translate('No se pudo consultar el permiso. Un administrador puede revisar el firewall de Windows.');
-        }
-    };
-    el('direct-firewall-apply').onclick = async () => {
-        if (!(el('direct-firewall-consent') as HTMLInputElement).checked) {
-            el('direct-firewall-result').textContent = translate('Marca la casilla para autorizar el permiso de red.');
-            return;
-        }
-        const b = el('direct-firewall-apply') as HTMLButtonElement;
-        b.disabled = true;
-        try {
-            await invoke('direct_network_permission', { consent: true });
-            el('direct-firewall-result').textContent = translate('Permiso creado. Vuelve a escanear el QR desde tu móvil.');
-        }
-        catch {
-            el('direct-firewall-result').textContent = translate('No se aplicó el permiso. Comprueba la red privada y la autorización de administrador.');
-        }
-        finally {
-            b.disabled = false;
-            (el('direct-firewall-consent') as HTMLInputElement).checked = false;
-        }
-    };
+    let firewall:Firewall|undefined,firewallBusy=false,firewallAt=0,firewallBound='';
+    const permissionMessage=()=>translate(!state?.running?'Activa la conexión para revisar su permiso de red.':!firewall?'Comprobando permiso de red…':firewall.status==='permissionRequired'?'Se necesita permiso de red':firewall.status==='public'?'La red es pública. WinDrop no cambiará su perfil.':firewall.status==='blocked'||firewall.status==='policyBlocked'?'Una regla de bloqueo o política de Windows impide la conexión.':firewall.status==='allowed'?'Permiso configurado. La accesibilidad desde otro dispositivo sigue pendiente.':firewall.status==='firewallOff'?'El firewall está desactivado. WinDrop no modificará la seguridad de Windows.':'No se pudo confirmar el permiso de red.');
+    async function inspectFirewall(force=false){
+        if(firewallBusy||(!force&&Date.now()-firewallAt<15000))return;
+        firewallBusy=true;
+        try{
+            firewall=await invoke<Firewall>('direct_firewall_status');firewallAt=Date.now();firewallBound=state?.listenAddress||'';
+            const p=firewall.scope;
+            el('direct-firewall-scope').textContent=[translate('Aplicación')+': '+p.executable,translate('Interfaz')+': '+p.interfaceAlias,translate('Perfil')+': '+p.profile,translate('Dirección local')+': '+p.address,translate('Puerto')+': TCP '+p.port,translate('Dispositivos permitidos')+': '+p.subnet,translate('Acceso desde Internet')+': '+translate('No permitido')].join('\n');
+            el('direct-firewall-status').textContent=permissionMessage();
+            (el('direct-firewall-apply') as HTMLButtonElement).disabled=!state?.running||!['permissionRequired','allowed','unknown'].includes(firewall.status)||p.profile!=='Private';
+            el('direct-firewall-remove').hidden=!firewall.ownedRules.length;
+            el('direct-firewall-result').textContent=firewall.ownedRules.length?translate('Permisos propios revisados')+':\n'+firewall.ownedRules.map(r=>r.name+' · '+r.program+' · TCP '+r.ports.join(',')+' · '+r.remote.join(',')).join('\n'):'';
+        }catch{firewall=undefined;el('direct-firewall-status').textContent=translate('No se pudo confirmar el permiso de red.');}
+        finally{firewallBusy=false;}
+    }
+    const openPermission=async()=>{dialog('direct-help-dialog').showModal();const details=el('direct-firewall-apply').closest('details');if(details)details.open=true;await inspectFirewall(true);};
+    el('direct-permission-open').onclick=()=>void openPermission();
+    el('direct-firewall-inspect').onclick=()=>void inspectFirewall(true);
+    async function changePermission(remove=false){
+        if(!(el('direct-firewall-consent') as HTMLInputElement).checked){el('direct-firewall-result').textContent=translate('Marca la casilla para autorizar el permiso de red.');return;}
+        if(!firewall){await inspectFirewall(true);return;}
+        if(remove&&!window.confirm(translate('¿Eliminar los permisos propios mostrados? Windows solicitará autorización.'))){return;}
+        const planId=firewall.planId;
+        (el('direct-firewall-apply') as HTMLButtonElement).disabled=true;(el('direct-firewall-remove') as HTMLButtonElement).disabled=true;
+        try{await invoke('direct_network_permission',{consent:true,planId,remove});await inspectFirewall(true);el('direct-firewall-result').textContent=translate(remove?'Permiso eliminado y verificado.':'Permiso verificado. Vuelve a escanear el QR desde tu móvil.');}
+        catch{await inspectFirewall(true);el('direct-firewall-result').textContent=translate('Windows no pudo verificar la operación. Revisa el permiso antes de reintentar.');}
+        finally{(el('direct-firewall-consent') as HTMLInputElement).checked=false;(el('direct-firewall-remove') as HTMLButtonElement).disabled=false;}
+    }
+    el('direct-firewall-apply').onclick=()=>void changePermission();el('direct-firewall-remove').onclick=()=>void changePermission(true);
     el('direct-cancel-all').onclick = async () => {
         for (const t of state?.transfers || [])
             if (!presentation(t).terminal) {
@@ -361,7 +362,7 @@ export function mountDirect(container: HTMLElement, isActive: () => boolean) {
             (el('direct-destination') as HTMLInputElement).value = state.settings.destination;
             el('direct-folder-path').textContent = state.settings.destination.replace(/^\\\\\?\\/, '');
             const occupied = state.running || state.starting;
-            el('direct-state').textContent = state.starting ? translate('Preparando conexión') : state.running ? translate('● Disponible en tu red') : translate('○ Conexión desactivada');
+            el('direct-state').textContent = translate(connectionLabel(state.running,state.starting,firewall?.status,state.devices.filter(d=>d.phase==='approved').length));
             el('direct-state').classList.toggle('ok', state.running);
             el('direct-start').hidden = state.running;
             (el('direct-start') as HTMLButtonElement).disabled = state.starting || networkBusy || (!manualAddress&&!networks.some(n=>n.recommended));
@@ -372,10 +373,12 @@ export function mountDirect(container: HTMLElement, isActive: () => boolean) {
             for (const id of ['direct-rotate', 'direct-copy'])
                 (el(id) as HTMLButtonElement).disabled = networkMissing || (id === 'direct-copy' ? !state.url : !state.running);
             (el('direct-probe') as HTMLButtonElement).disabled = !state.running || probeBusy;
+            el('direct-permission-open').hidden=!state.running||firewall?.status==='allowed';
+            if(firewallBound!==(state.listenAddress||'')){firewall=undefined;firewallAt=0;}void inspectFirewall();
             if (state.running && state.listenAddress) {
                 (el('direct-port') as HTMLInputElement).value = state.listenAddress.split(':')[1];
                 if (!networkMissing)
-                    msg(translate('Listo para conectar. Escanea este código QR con tu móvil.'));
+                    msg(firewall?.status==='allowed'?translate('Servidor iniciado. Escanea el QR; falta confirmar el acceso desde tu móvil.'):permissionMessage());
             }
             if (networkMissing) {
                 el('direct-qr').replaceChildren();
@@ -709,7 +712,7 @@ export function mountDirect(container: HTMLElement, isActive: () => boolean) {
                 void select(e.payload.paths);
         }
     }).then(unlisten => window.addEventListener('beforeunload', unlisten, { once: true })).catch(fail);
-    window.addEventListener('windrop-language', () => { lastView = ''; lastTransferStructure = ''; void refresh(); });
+    window.addEventListener('windrop-language', () => { lastView = ''; lastTransferStructure = ''; firewallAt=0; void inspectFirewall(true); void refresh(); });
     void refresh().then(() => scanNetwork(true));
     setInterval(() => void refresh(), 1000);
     setInterval(() => void scanNetwork(), 10000);

@@ -99,6 +99,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     catch (e) {
         if (controller.signal.aborted && !options.signal?.aborted)
             throw new Error(translate('Tiempo de conexión agotado. Comprueba la Wi-Fi, la dirección y que Direct siga activo en Windows.'));
+        if(e instanceof TypeError)throw new Error(translate(location.protocol==='https:'?'No se pudo establecer HTTPS. Comprueba la red y que Safari confíe en el certificado de Windows.':'No se pudo contactar con WinDrop. Comprueba la misma red, que Windows tenga la conexión activada y el permiso de red.'));
         throw e;
     }
     finally {

@@ -1,6 +1,6 @@
 # WinDrop Direct
 
-Direct es el modo principal de WinDrop 1.0.0-rc.2. Usa un servidor Rust integrado en
+Direct es el modo principal de WinDrop 1.0.0-rc.3. Usa un servidor Rust integrado en
 Tauri y un cliente web servido íntegramente por el PC. No utiliza AWDL, nube,
 WebRTC, controladores especiales ni aplicaciones en el destinatario. Native
 conserva Owly, Npcap y sus herramientas, con el bloqueo físico documentado en

@@ -5,7 +5,9 @@ try {
  const s=await c.invoke('direct_status');
  if(s.running||s.starting)throw Error('Existing server; leaving untouched');
  const before={running:s.running,settings:s.settings,interfaces:await c.invoke('direct_interfaces')};
- const next=await c.invoke('direct_start',{address:'192.168.1.130',port:29876,allowPlaintext:true});started=true;
+ const address=process.env.WINDROP_LAN_IP||before.interfaces.find(i=>i.recommended)?.address;
+ if(!address)throw Error('Set WINDROP_LAN_IP to the installed application LAN address for this historical baseline');
+ const next=await c.invoke('direct_start',{address,port:29876,allowPlaintext:true});started=true;
  const http=await fetch(next.origin);const js=await fetch(next.origin+'/client.js');
  let localhost;try{localhost=(await fetch('http://127.0.0.1:29876',{signal:AbortSignal.timeout(2000)})).status;}catch{localhost='No loopback listener (interface-specific binding)';}
  const after=await c.invoke('direct_status');
