@@ -7,10 +7,13 @@ remains mandatory. WinDrop requires HTTPS endpoints and advertised package URLs,
 explicitly compares SemVer using a strictly-newer comparator, and enables
 requireSignedVersion to reject an older signed artifact advertised as newer.
 
-Checks run three seconds after UI startup, every six hours and manually in
-Settings → About. An async backend mutex serializes checks/installs. Queries,
+The dedicated Updates sidebar view is separate from general Settings. A persistent
+"Check for updates automatically" preference defaults to enabled. Local configuration
+is read three seconds after startup; remote checks run only when authorized by this
+preference or requested manually, then at six-hour intervals. Unconfigured builds
+disable check/install and explain the missing distribution signatures. An async backend mutex serializes checks/installs. Queries,
 including failures, are throttled for 15 minutes per process. Network errors
-never prevent transfers. Notes render as text. UI shows bytes, signature
+never prevent transfers. Notes render as text. UI shows installed version, release notes, bytes, signature
 verification and installation/error states. The download-finished event occurs
 before signature verification; installation is shown only after verification.
 

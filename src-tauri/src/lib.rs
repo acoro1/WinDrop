@@ -367,6 +367,20 @@ pub fn run() {
             use tauri::Manager;
             let data = app.path().app_data_dir()?;
             let destination = app.path().download_dir()?.join("WinDrop");
+            // Explicit diagnostic launches use a fresh profile, never personal settings/history.
+            // Same Release binary and security checks; no test IPC or authentication bypass.
+            let (data, destination) = if std::env::args().any(|arg| arg == "--isolated-validation")
+            {
+                let profile = tempfile::Builder::new()
+                    .prefix("windrop-validation-")
+                    .tempdir()?;
+                let data = profile.path().join("data");
+                let destination = profile.path().join("received");
+                app.manage(profile);
+                (data, destination)
+            } else {
+                (data, destination)
+            };
             app.manage(direct::DirectTransport::new(data, destination));
             Ok(())
         })
@@ -376,6 +390,8 @@ pub fn run() {
             direct::commands::direct_status,
             direct::commands::direct_probe,
             direct::commands::direct_interfaces,
+            direct::commands::direct_firewall_status,
+            direct::commands::direct_network_permission,
             direct::commands::direct_start,
             direct::commands::direct_stop,
             direct::commands::direct_rotate,

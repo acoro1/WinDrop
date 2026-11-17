@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-rc.2 — 2026-11-17
+
+Evaluation prerelease; physical Safari acceptance remains pending.
+
+- Inspect physical Windows adapters, Private profiles, default routes and network identities; automatically recommend Wi-Fi or Ethernet and exclude virtual/VPN adapters.
+- Remember explicit HTTP consent per private network and address, reconnect when authorized, regenerate expired QR invitations, and defer network migration while transfers remain unfinished.
+- Provide simple connection troubleshooting and a separate explicit-consent/UAC firewall helper scoped to the current executable, local address/interface, TCP port and private subnet. No automatic firewall changes.
+- Split general/advanced settings and move signed updates into dedicated sidebar navigation with a persistent automatic-check preference. Unconfigured update controls are disabled.
+- Add centralized Spanish/English/automatic translations, live language changes, persistent language/theme preferences and author credits.
+- Add isolated Release validation profiles so integration tests do not write personal settings or history. Preserve the existing transfer engine and security gates.
+
 ## 1.0.0-rc.1
 
 Release candidate; not a fully verified stable release.

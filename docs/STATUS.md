@@ -1,5 +1,19 @@
 # Estado verificable de WinDrop
 
+## 1.0.0-rc.2 — 2026-11-17
+
+La entrega actual incorpora selección automática de redes físicas privadas,
+consentimiento HTTP por red, renovación de invitaciones, ayuda de conexión,
+permiso de firewall con consentimiento/UAC, idiomas Español/English/Automático,
+Ajustes generales/avanzados y Actualizaciones con navegación propia.
+
+Los resultados actuales y el estado de publicación se encuentran en
+[FINAL-REPORT.md](FINAL-REPORT.md). La prueba física de Safari y la concesión
+real del permiso de firewall siguen pendientes. No se declara resuelto el fallo
+físico del móvil ni se publica una versión estable.
+
+La evidencia histórica de 0.5.0 que sigue no sustituye las pruebas de rc.2.
+
 ## Direct integrado sobre 0.5.0
 
 Direct es la vista predeterminada y funciona independientemente del bloqueo de

@@ -22,6 +22,7 @@ try{
   await desktop.invoke('direct_share',{paths});const state=await desktop.invoke('direct_start',{address:'127.0.0.1',port:0,allowPlaintext:true});started=true;
   await browser.call('Page.enable');await browser.call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});await browser.call('Page.navigate',{url:state.url});
   await until(()=>browser.evaluate("!!document.getElementById('connect')&&document.readyState==='complete'"));
+  await browser.evaluate("document.querySelector('[data-language]').value='es';document.querySelector('[data-language]').dispatchEvent(new Event('change'))");
   await browser.evaluate("document.getElementById('device-name').value='Batch test browser';document.getElementById('connect').click()");
   const peer=await until(async()=>{const s=await desktop.invoke('direct_status');return s.devices.find(d=>d.name==='Batch test browser');});await desktop.invoke('direct_decide_pair',{peer:peer.id,accept:true});
   await until(()=>browser.evaluate("!document.getElementById('connected').hidden"));

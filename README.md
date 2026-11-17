@@ -5,7 +5,7 @@ Scan a QR code, compare the pairing code and approve the device on Windows.
 **WinDrop Direct uses ordinary LAN networking, not Apple's AirDrop protocol.**
 No account or cloud storage is needed.
 
-**1.0.0-rc.1 is a release candidate, not a verified stable release.**
+**1.0.0-rc.2 is a release candidate, not a verified stable release.**
 Distribution signing configuration and a real signed upgrade remain pending.
 Read [the final report](docs/FINAL-REPORT.md) for exact verification results.
 
@@ -29,6 +29,10 @@ viewport, not a physical Safari screenshot.
 - Duplicate ZIP names are numbered. Existing received files are never overwritten.
 - SHA-256 block/prefix verification, received-disk verification and saved-download verification.
 - Configurable concurrency (1–4 streams), quota and destination folder.
+- Spanish/English/automatic language on desktop and mobile, changed live and persisted.
+- Automatic selection of physical private Wi-Fi or Ethernet; virtual/VPN adapters are not recommended.
+- General settings separated from collapsed advanced controls; dedicated Updates navigation.
+- Connection troubleshooting and explicit, narrowly scoped Windows network permission with UAC.
 - Light/dark/automatic themes, hidden history and in-app notifications.
 - Optional compatible audio preview. Files are never transcoded or filtered by extension.
 
@@ -49,9 +53,9 @@ The owner previously reported Windows/iPhone single-file transfers.
 **Physical Safari/iPad/Mac verification of the new batch/ZIP path is pending.**
 
 Repository: [acoro1/WinDrop](https://github.com/acoro1/WinDrop), currently private.
-Authorized users can obtain the [1.0.0-rc.1 evaluation prerelease](https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.1).
+Authorized users can obtain the [1.0.0-rc.2 evaluation prerelease](https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.2).
 The published installer is unsigned, with automatic updates disabled.
-[The complete Windows CI run passed](https://github.com/acoro1/WinDrop/actions/runs/43958244711).
+[The previous rc.1 Windows CI run passed](https://github.com/acoro1/WinDrop/actions/runs/43958244711).
 The exact publication state, local installer and hash are recorded in
 [FINAL-REPORT.md](docs/FINAL-REPORT.md).
 Run the NSIS installer as the current user; it includes shortcuts, uninstaller
@@ -60,8 +64,8 @@ disable SmartScreen, Defender or the firewall. See [installation](docs/INSTALLAT
 
 ## Usage
 
-1. Open Direct → Settings and select your actual Wi-Fi/LAN interface.
-2. Configure trusted HTTPS, or explicitly accept the HTTP warning on a trusted network.
+1. Open WinDrop on a trusted private network. WinDrop selects a physical LAN automatically; Ethernet works with phones on Wi-Fi too.
+2. Enable the connection. Configure trusted HTTPS, or explicitly accept the unencrypted HTTP warning for this private network. Authorized networks can reconnect automatically.
 3. Activate Direct, scan the QR, compare both codes and approve on Windows.
 4. Windows → browser: select/drop several originals; prepare individual downloads
    or choose **Preparar todos como ZIP**, then **Descargar ZIP**.
@@ -92,7 +96,7 @@ does not guarantee invulnerability.
 
 ## Updates
 
-Settings → About → **Buscar actualizaciones** integrates the official Tauri v2
+Sidebar → **Updates / Actualizaciones** → **Check for updates / Buscar actualizaciones** integrates the official Tauri v2
 updater. Configured builds check after startup and every six hours, serialize
 checks, throttle failures, show notes/progress, require consent and refuse
 installation during pending/active transfers. Only newer SemVer packages with
@@ -143,3 +147,16 @@ See [architecture](docs/ARCHITECTURE.md) and [radio evidence](docs/WINDOWS-AWDL.
 Own code: [MIT](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md), the
 dependency inventory and bundled license texts. Npcap is not redistributed.
 Apple/AirDrop are Apple trademarks; WinDrop is independent and unaffiliated.
+
+## Español
+
+Instala, abre WinDrop y activa la conexión en tu red privada. Confirma el aviso si usas HTTP sin cifrado. Escanea el QR con la cámara del móvil, compara el código y aprueba en Windows. El PC puede usar Ethernet y el móvil Wi-Fi en la misma LAN. No necesitas introducir IP, puerto ni máscara.
+
+Si no conecta, abre **Solucionar conexión**. El firewall solo se configura después de marcar la autorización y aceptar UAC. Un resultado correcto desde Windows no verifica Safari. Idioma, apariencia y conexión automática están en Ajustes generales; los parámetros técnicos están en Ajustes avanzados.
+
+Guía completa en [español e inglés](docs/USAGE.md). La prueba física de Safari de rc.2 sigue pendiente; no se declara una versión estable.
+
+## Author and credits / Autor y créditos
+
+WinDrop by [acoro1](https://github.com/acoro1). Autor: **Álvaro C. Gualda**.
+The original MIT copyright and contributor credits remain in LICENSE. Required dependency attributions and full license texts remain in THIRD_PARTY_NOTICES.md and THIRD_PARTY_LICENSES.txt.

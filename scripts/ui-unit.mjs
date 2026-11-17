@@ -46,3 +46,32 @@ test('Una invitación caducada o consumida no permanece válida',()=>{
   assert.equal(invitationState(true,null,200,199).valid,false);
   assert.equal(invitationState(false,'http://lan/#token',200,199).valid,false);
 });
+
+const languageCompiled=await build({entryPoints:['shared/i18n.ts'],bundle:true,write:false,format:'esm',platform:'node'});
+const {readLanguage,resolveLanguage,t}=await import(`data:text/javascript;base64,${Buffer.from(languageCompiled.outputFiles[0].text).toString('base64')}`);
+test('Idioma automático y preferencia persistida; idioma desconocido y almacenamiento bloqueado',()=>{
+  assert.equal(readLanguage({getItem:()=>null}),'auto');
+  for(const value of ['es','en','auto'])assert.equal(readLanguage({getItem:()=>value}),value);
+  assert.equal(readLanguage({getItem:()=> 'fr'}),'auto');
+  assert.equal(readLanguage({getItem(){throw Error('denied');}}),'auto');
+  assert.equal(resolveLanguage('auto',['es-ES']),'es');
+  assert.equal(resolveLanguage('auto',['en-US']),'en');
+  assert.equal(resolveLanguage('es',['en-US']),'es');
+  assert.equal(resolveLanguage('en',['es-ES']),'en');
+  assert.equal(t('Progreso de {0}','original.wav'),resolveLanguage('auto',globalThis.navigator?.languages||['es'])==='en'?'Progress for original.wav':'Progreso de original.wav');
+});
+
+const networkCompiled=await build({entryPoints:['shared/network.ts'],bundle:true,write:false,format:'esm',platform:'node'});
+const {networkChange}=await import(`data:text/javascript;base64,${Buffer.from(networkCompiled.outputFiles[0].text).toString('base64')}`);
+test('Cambio de red: conserva transferencias, oculta invitación antigua y espera antes de reiniciar',()=>{
+  const previous={address:'192.168.1.2',networkId:'wifi-private'};
+  const same={...previous,private:true};
+  const ethernet={address:'192.168.2.2',networkId:'ethernet-private',private:true};
+  assert.equal(networkChange(true,previous,[same],false),'keep');
+  assert.equal(networkChange(true,previous,[ethernet],true),'wait');
+  assert.equal(networkChange(true,previous,[ethernet],false),'stop');
+  assert.equal(networkChange(true,previous,[{...same,networkId:'different-network'}],true),'wait');
+  assert.equal(networkChange(true,previous,[{...same,private:false}],false),'stop');
+  assert.equal(networkChange(false,previous,[],false),'keep');
+  assert.equal(networkChange(true,previous,[],false,'127.0.0.1'),'keep','A later listener must not inherit an earlier managed network identity');
+});

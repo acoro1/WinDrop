@@ -1,6 +1,6 @@
 # WinDrop Direct
 
-Direct es el modo principal de WinDrop 0.5.0. Usa un servidor Rust integrado en
+Direct es el modo principal de WinDrop 1.0.0-rc.2. Usa un servidor Rust integrado en
 Tauri y un cliente web servido íntegramente por el PC. No utiliza AWDL, nube,
 WebRTC, controladores especiales ni aplicaciones en el destinatario. Native
 conserva Owly, Npcap y sus herramientas, con el bloqueo físico documentado en
@@ -14,13 +14,10 @@ que haya radio operativa; sus motores y pruebas existentes se conservan.
 
 ## Uso
 
-1. Ejecutar una sola instancia de `npm run dev`. Direct aparece por defecto.
-2. En Ajustes → Conexión y opciones avanzadas, elegir la IP de la Wi-Fi/Ethernet
-   privada y el puerto (29876 por defecto; 0 asigna uno libre).
-   No elegir loopback para conectar un teléfono ni una interfaz de VirtualBox.
-   Si hay varias IP, ahora es obligatorio elegir una: Direct no supone que el
-   primer adaptador privado sea el de la LAN. La dirección y puerto efectivos
-   aparecen tras iniciar, incluso cuando se solicita un puerto libre con 0.
+1. Instalar y abrir WinDrop; Direct aparece por defecto. Para desarrollar, usar `npm run dev`.
+2. WinDrop recomienda automáticamente una red física privada. Wi-Fi y Ethernet
+   son válidas; una interfaz virtual no se recomienda. No introduzcas IP ni puerto.
+   La selección manual sigue en Ajustes avanzados para diagnóstico.
 3. Configurar HTTPS, o confirmar expresamente HTTP en una red de confianza.
    Pulsar Activar conexión y escanear el QR. HTTP requiere confirmar el aviso
    completo en su diálogo. PC y teléfono deben poder comunicarse en la
@@ -389,3 +386,13 @@ reglas del firewall, controladores ni opciones del router durante este rediseño
 Tras las pruebas se deja una sola sesión `npm run dev` abierta, con los paneles
 cerrados y la conexión preparada en esa IP/puerto. Direct queda detenido hasta
 pulsar Activar conexión y confirmar el aviso HTTP en la propia ventana.
+
+## rc.2: conexión e idioma
+
+La autorización HTTP se recuerda para la identidad de red privada, dirección y adaptador actuales; la conexión automática se puede desactivar. Se comprueban cambios de red cada diez segundos. Si quedan transferencias sin terminar, se oculta el QR anterior y se muestra un aviso; el listener se detiene y cambia solo cuando ya no quedan operaciones pendientes. Una invitación caducada se reemplaza por otra aleatoria; no se amplía la validez del token anterior.
+
+El idioma Automático sigue Windows o el navegador; Español y English se guardan por separado en cada cliente. Las traducciones están centralizadas en shared/i18n.ts y shared/en.json, con claves de texto fuente reutilizables y parámetros. No se traducen nombres, rutas, hashes ni registros técnicos literales. Las notas de publicación mantienen el idioma del distribuidor.
+
+La ventana de Actualizaciones tiene navegación propia. Ajustes generales contiene idioma, apariencia, carpeta, conexión automática y notificaciones. Interfaz, puerto, concurrencia, cuota, HTTPS y registros permanecen bajo Ajustes avanzados.
+
+Autor: Álvaro C. Gualda · GitHub: [acoro1](https://github.com/acoro1). Se conservan las licencias y créditos de terceros.

@@ -1,3 +1,16 @@
+# rc.2 security follow-up — 2026-11-17
+
+The earlier rc.1 audit follows unchanged below. No new runtime dependency was added and the original MIT/third-party attribution files are preserved.
+
+- Automatic recommendations require a physical adapter, RFC1918 IPv4 and an already-Private Windows profile. Default routes are preferred; Wi-Fi is not required when Ethernet shares the LAN. No claim of mobile reachability follows from this heuristic.
+- A consent-gated helper obtains its executable from current_exe and listener from backend state. Elevation executes fixed embedded code, not a writable script file. It rechecks listener ownership, current profile and private subnet, creates an exact executable/interface/address/port Private inbound TCP rule, blocks edge traversal, and never edits existing rules. Consent refusal is tested without mutations. A real UAC grant, cancellation and policy-denial scenario still require manual testing.
+- Windows network inspection is read-only. Missing or inaccessible policy is not evidence of firewall acceptance. No rules, profiles, router mappings, firewall state or trust stores were changed by engineering tests.
+- HTTP consent is remembered only for the selected private network identity/address/adapter. Local storage is a per-user preference, not a secret vault or network authentication. It can be revoked by disabling automatic connection or clearing application preferences. A compromised local user session remains outside this boundary.
+- Network loss hides stale invitations and surfaces a warning. Unfinished transfers defer migration. QR replacement uses a new random token and retains TTL, one-use validation, session cookies and Windows approval.
+- The signed updater keeps its HTTPS/signature gates and transfer installation lock. Disabled automatic remote checks still allow local configuration inspection. No keys, signatures or trust claims were fabricated.
+- --isolated-validation creates a new temporary backend profile for explicitly requested diagnostic launches. It adds no IPC bypass and uses the same Release networking/authentication code. Normal launches use the original persistent profile.
+- Existing CSP, Tauri permissions, path validation, no-clobber writes, quotas, rate limits and SHA-256 are retained. Ordinary logs are technical source text, not translated protocol data. This is a bounded engineering review, not a penetration-test certificate.
+
 # Security audit — 1.0.0-rc.1
 
 Scope: local source, Rust HTTP/TLS sockets and disk tests, Tauri/WebView2,

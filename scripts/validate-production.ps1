@@ -17,7 +17,7 @@ try {
     $env:WINDROP_CDP_PORT='9225'
     $env:WINDROP_APP_ORIGIN='http://tauri.localhost/'
     $env:WINDROP_LAN_IP='127.0.0.1'
-    $app=Start-Process -FilePath $executable -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $session 'app.stdout.log') -RedirectStandardError (Join-Path $session 'app.stderr.log')
+    $app=Start-Process -FilePath $executable -ArgumentList '--isolated-validation' -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $session 'app.stdout.log') -RedirectStandardError (Join-Path $session 'app.stderr.log')
     $browserArgs=@('--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-port=9224','--remote-debugging-address=127.0.0.1',('--user-data-dir="'+(Join-Path $session 'edge')+'"'),'about:blank')
     $browser=Start-Process -FilePath $edge -WindowStyle Hidden -ArgumentList $browserArgs -PassThru
     foreach($port in @(9225,9224)){

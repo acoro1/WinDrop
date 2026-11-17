@@ -81,6 +81,7 @@ try{
     browser=await connect(Number(process.env.WINDROP_BROWSER_CDP_PORT||9224),p=>p.type==='page'&&!p.url.startsWith('http://localhost:1420/'));await browser.call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
     const downloads=join(folder,`downloads-${Date.now()}`);await mkdir(downloads,{recursive:true});await browser.call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
     await browser.call('Page.navigate',{url:state.url});await until(()=>browser.evaluate(`document.readyState==='complete'&&!!document.getElementById('connect')`));
+    await browser.evaluate(`document.querySelector('[data-language]').value='es';document.querySelector('[data-language]').dispatchEvent(new Event('change'))`);
     await browser.evaluate(`document.getElementById('device-name').value='Edge mobile viewport';document.getElementById('connect').click()`);
     const phone=await until(async()=>{const s=await desktop.invoke('direct_status');return s.devices.find(d=>d.name==='Edge mobile viewport');});
     await desktop.invoke('direct_decide_pair',{peer:phone.id,accept:true});await until(()=>browser.evaluate(`!document.getElementById('connected').hidden&&!!document.querySelector('#files button')`));
@@ -120,6 +121,9 @@ try{
       const themed=await browser.call('Page.captureScreenshot',{format:'png'});await writeFile(join(folder,`mobile-${theme}.png`),Buffer.from(themed.data,'base64'));
     }
     await browser.evaluate(`document.getElementById('mobile-theme').value='system';document.getElementById('mobile-theme').dispatchEvent(new Event('change'))`);
+    await browser.evaluate(`document.querySelector('[data-language]').value='en';document.querySelector('[data-language]').dispatchEvent(new Event('change'))`);
+    assert.equal(await browser.evaluate(`document.documentElement.lang`),'en');assert.equal(await browser.evaluate(`document.getElementById('send').textContent`),'Request sending');assert.equal(await browser.evaluate(`localStorage.getItem('windrop.language')`),'en');
+    await browser.evaluate(`document.querySelector('[data-language]').value='es';document.querySelector('[data-language]').dispatchEvent(new Event('change'))`);assert.equal(await browser.evaluate(`document.getElementById('send').textContent`),'Solicitar envío');output.mobileLanguage=true;
   }
   assert(await desktop.evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth+1'));assert.equal(desktop.errors.length,0);
   const report={result:'passed',...output,bind:process.argv.includes('--lan')?'LAN address on this host':'loopback',physicalIphoneTested:false};

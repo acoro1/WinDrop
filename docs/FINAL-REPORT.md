@@ -1,303 +1,105 @@
-# WinDrop 1.0.0-rc.1 — final engineering report
+# WinDrop 1.0.0-rc.2 — informe de ingeniería
 
-Date: 2026-11-16. Local and hosted Windows Server 2022 engineering validation is complete for the
-default Windows candidate. **This is not a fully verified stable release.** Authenticode, protected
-Tauri key custody, a real signed upgrade and physical Safari acceptance remain
-incomplete. No claim of invulnerability or original AirDrop interoperability.
+Fecha: 2026-11-17. **Versión de evaluación, no estable. La conectividad física con Safari sigue pendiente y no se declara resuelto el fallo observado en iPhone/iPad.**
 
-## Identity and publication
+## Identidad y entregables
 
-| Item | Result |
+| Elemento | Resultado |
 | --- | --- |
-| Starting state | Clean master at c3f3530; no remotes; existing history preserved |
-| Runtime implementation commit | a4690c6e506d4fdd88dd12beddae2401d147dc2f |
-| Verified engineering/tooling commit | e8f5d59f5cad7ba0e8a168151cfb0f425d4ecedd |
-| Final delivery commit | This report's documentation commit follows the engineering commit. Resolve its exact SHA with git log -1 --format=%H -- docs/FINAL-REPORT.md. A file cannot contain the SHA of its own content-dependent commit. The final chat also supplies the delivery SHA. The release tag stays on the verified pre-publication commit; subsequent documentation commits record the actual publication receipt without rewriting that tag. |
-| Branch | master, tracking origin/master |
-| GitHub | https://github.com/acoro1/WinDrop |
-| Visibility | PRIVATE, checked through authenticated GitHub API; not changed to public |
-| Repository creation | Authorized acoro1 account verified through existing Git Credential Manager; no WinDrop repository was returned by authenticated lookup/list; private repository created and reused thereafter |
-| Source push | PROBADO: normal push and matching remote master SHA; no force push, reset or history replacement |
-| Version | 1.0.0-rc.1 in Cargo, npm, Tauri and visible desktop UI |
-| Release / tag | IMPLEMENTADO / PROBADO: published private prerelease v1.0.0-rc.1; isDraft=false, isPrerelease=true; published 2026-11-16T21:31:54Z. No stable release. |
-| Release URL | https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.1 (PRIVATE; authenticated access verified) |
-| Release tag commit | bb97a8f1eb0be0c05bbab3b35626999c523da960; normal annotated Git tag push, no retag/force push |
+| Estado inicial | master limpio en d124f94, coincidente con origin/master; repositorio existente conservado |
+| Versión | 1.0.0-rc.2 en npm/lock, Cargo/lock, Tauri e interfaz |
+| Autor | Álvaro C. Gualda · [acoro1](https://github.com/acoro1) |
+| Repositorio | https://github.com/acoro1/WinDrop; PRIVATE confirmado por API autenticada; no se cambia visibilidad |
+| Commit final | Resolver con `git log -1 --format=%H -- docs/FINAL-REPORT.md`; el hash de un commit no puede incluirse literalmente en el propio contenido que determina ese hash. El tag de publicación identifica el código entregado y el recibo posterior documenta la publicación sin reescribir el tag. |
+| Instalador | C:\Users\amcor\Desktop\Windrop\artifacts\WinDrop_1.0.0-rc.2_x64-setup.exe |
+| Salida NSIS | src-tauri/target/release/bundle/nsis/WinDrop_1.0.0-rc.2_x64-setup.exe |
+| SHA-256 | 71708C91CE39C2E216F186A12D2C22C39C611CAAD7AE8F3DE29364B30FDC97B6 |
+| Authenticode | NotSigned; no se presenta como firmado |
+| Actualizador | Deshabilitado: clave pública y endpoints vacíos; no se inventan claves ni firmas |
+| Publicación | Pendiente de completar los controles de entrega; véase el recibo al final de este informe |
 
-The original main MIT license remains unchanged. The published private prerelease has five uploaded assets: installer, SHA256SUMS.txt, dependency inventory,
-third-party notices and license texts. The four payload assets were downloaded
-again after publication through authenticated GitHub access and all hashes matched
-SHA256SUMS.txt, including the installer hash below. GitHub metadata confirms the
-published prerelease state and unchanged private visibility. No latest.json or
-updater signature is attached, and no automatic updates are advertised.
+El informe anterior se conserva en [FINAL-REPORT-1.0.0-rc.1.md](FINAL-REPORT-1.0.0-rc.1.md). No se modifican LICENSE ni los avisos obligatorios de terceros. El inventario vuelve a encontrar 339 paquetes, 599 textos de licencia y ninguna licencia ausente. No se añaden dependencias de producción, certificados raíz, drivers ni Npcap obligatorio para Direct.
 
-No generated installer, target,
-node_modules, private key or local evidence was added to normal Git history.
-Focused secret/large-file scanning covered the worktree and historical blobs;
-no matches were found. This is not an exhaustive secret scan.
+## Investigación de conectividad instalada
 
-## Final installer
+La instalación registrada de rc.1 se encontró en `artifacts/install-smoke-f608c7d8f2d34b54935ec58b6f4e7ca6/windrop.exe`, dentro del repositorio, no en target/debug. Su proceso estaba abierto sin un listener Direct activo. Una segunda instancia de diagnóstico de ese mismo ejecutable instalado permitió probar el servidor sin cerrar la instancia existente.
 
-- Path: **C:\Users\amcor\Desktop\Windrop\artifacts\WinDrop-Setup-x64.exe**.
-- NSIS source output: src-tauri/target/release/bundle/nsis/WinDrop_1.0.0-rc.1_x64-setup.exe.
-- Windows x64, current-user install, **4,450,259 bytes**.
-- SHA-256:
+Resultados de rc.1 realmente ejecutados:
 
-```text
-FF63B774083F417F50A0207BCF2F818FEE09E0892B3F4B5655C4CBF94B43B12A
-```
+- Arranque del servidor en la IPv4 LAN física y puerto 29876: correcto.
+- HTTP por la IP LAN desde este PC: 200 para HTML y /client.js; cliente web embebido presente, 21.866 bytes de JavaScript.
+- QR correspondiente al origen y puerto realmente escuchados: correcto.
+- Localhost: no escuchaba, coherente con el bind a una sola IPv4; no es un error ni se cambia a 0.0.0.0.
+- La lista antigua colocaba primero una «Ethernet» de VirtualBox, luego la Wi-Fi física y loopback. No diferenciaba automáticamente una LAN apropiada.
+- Dos peticiones del propio PC y ninguna petición de una IP externa en esa prueba. No hubo cliente Safari físico disponible durante la validación automatizada.
+- Configuración existente: carpeta persistente, concurrencia 2, cuota 0, sin certificado ni nombre TLS. No se detecta pérdida de recursos del instalador en esta prueba.
 
-**Authenticode: NotSigned for both windrop.exe and the installer**, verified with
-Get-AuthenticodeSignature. SignTool is installed, but no accessible code-signing
-certificate was found in CurrentUser/My or LocalMachine/My. No configured cloud
-signing provider was established. No certificates/private keys were exported,
-root certificates installed, signing services purchased or SmartScreen bypassed.
-Prepared signing/verification hooks are documented in [SIGNING.md](SIGNING.md).
-Their real successful signing path is BLOQUEADO until the publisher has a valid,
-trusted, authorized certificate and private-key access.
+**No hay una causa única demostrada del fallo físico de Safari.** Queda corregida la falta de recomendación automática y se facilita el permiso del ejecutable instalado. No se afirma que hubiera una regla debug antigua: la consulta no devolvió reglas WinDrop específicas, pero parte de la inspección de filtros denegó acceso. Las reglas de paquetes de Windows con Program=Any no prueban permiso para WinDrop. El filtrado efectivo de entrada, posibles políticas, aislamiento del router, permisos del cliente y Safari necesitan una prueba desde otro dispositivo.
 
-**Tauri updater signature: absent.** No distribution key, updater artifact
-signature or latest.json was created/uploaded. The installed candidate has empty
-updater key/endpoints and refuses update installation. Private-key generation
-and activation were stopped because protected, recoverable custody could not be
-established. No example key or forged signature was used. Authenticode and Tauri
-signatures are separate mechanisms; a checksum substitutes for neither.
+Evidencia local sin publicar secretos: artifacts/rc1-connection-baseline.json y artifacts/rc1-network-diagnostics.json. Los tokens, cookies y fragmentos QR no se imprimen en esos informes.
 
-## Executed local checks
+## Cambios de conexión y seguridad
 
-Host: Windows 11 Home x64 10.0.22631; Rust/Cargo 1.99.1, Node 22.23.2, npm 10.8.0.
-Windows 10 is a target requirement, not a new physical verification result.
-The local WindowsPrincipal administrator-elevation check returned false; the
-local application/installer tests ran in this unelevated session. UI tests used
-owned directories and separate browser profiles, but the Rust backend used the
-current Windows account; this was not a separate Windows-account/VM test.
+- Inventario de Windows con adaptadores activos, condición física, Wi-Fi/Ethernet, perfil Private, ruta predeterminada e identidad de red. Se recomiendan IPv4 RFC1918 físicas y privadas; VPN, virtuales, Bluetooth y loopback quedan fuera de la recomendación. Las interfaces de diagnóstico siguen seleccionables manualmente en avanzado.
+- El usuario normal no introduce IP, máscara ni puerto. El botón espera a que termine la detección. Los controles avanzados y el puerto elegido se conservan.
+- HTTP sigue exigiendo consentimiento informado, sin llamarlo cifrado. Se explica que la conexión automática recuerda la autorización para la identidad/dirección/adaptador privados actuales. Puede desactivarse en Ajustes. HTTPS mantiene validación de certificados y DNS.
+- Revisión de cambios de red cada diez segundos. Se oculta un QR obsoleto y se muestra un aviso. Las operaciones sin terminar posponen la migración; el servidor no se reinicia silenciosamente durante una transferencia pendiente. Las transiciones se prueban con fixtures; no se desconectaron adaptadores físicos del PC.
+- Las invitaciones caducadas se reemplazan con tokens nuevos. Se mantienen TTL de 120 segundos, consumo único, códigos de comparación, aprobación Windows, sesiones autenticadas y revocación.
+- «Solucionar conexión» explica misma LAN, Ethernet/Wi-Fi, invitados, VPN, QR nuevo y permiso de Windows. La prueba desde Windows no se presenta como conectividad desde Safari.
 
-| Check | Result |
-| --- | --- |
-| cargo check --locked | PROBADO: passed |
-| cargo test, default features | PROBADO: 37 passed, 0 failed |
-| cargo test, all features | PROBADO: 43 passed, 0 failed; includes the 37 |
-| cargo clippy, all targets/features, -D warnings | PROBADO: passed |
-| cargo fmt --check | PROBADO: passed |
-| TypeScript check / production web build | PROBADO: passed |
-| UI unit tests | PROBADO: 7 passed, 0 failed |
-| Generated-client freshness | PROBADO: passed, including a controlled Windows CRLF fixture and fresh npm dependency installation |
-| npm audit | PROBADO: zero reported vulnerabilities |
-| Full RustSec lockfile audit | Known Native-only crypto-bigint advisory remains; not a clean full-graph audit |
-| Default Windows dependency graph | PROBADO: no reported vulnerability/unsoundness; rustls-pemfile unmaintained notice remains |
-| License inventory | PROBADO: 339 packages, 599 collected license texts, no missing files |
-| Release-profile Rust server + independent Node TCP/disk client | PROBADO: 90 checks, including 2/5/10/20 files each direction and cancellation isolation |
-| Real Release WebView2 / Edge UI | PROBADO: theme persistence/system theme, consent, history, destination pinning, responsive layout, real 120-second invitation expiry and Native UI preservation |
-| Mixed actual-format suite | PROBADO: nine WAV/MP3/FLAC/M4V/JPEG/PNG/PDF/binary/empty originals each way, plus ZIP extraction and per-original SHA-256 |
-| Hosted Windows CI | PROBADO: full run 43958244711 passed on Windows Server 2022, including Rust/UI/socket/audit/NSIS/actual install and production UI flows |
-| Actual rendered QR | PROBADO: screen capture decoded and compared to the real invitation |
-| Standard original audio / browser transfers | PROBADO: actual WAV/MP3 transfers, saved-byte hashes, browser verification, rejection, cancellation and MP3 decoding |
-| Final Release browser batch/ZIP | PROBADO: 20 uploads, 20 outgoing originals in ZIP, extraction/disk SHA-256, ZIP verification, aggregate progress, individual and five-file global cancellation |
-| >2 GiB transfer | PROBADO: 2,147,483,665 bytes each direction, streamed hashing and actual received-disk verification |
-| Embedded resources / no Vite | PROBADO: real Release and installed startup at http://tauri.localhost/ with development URLs blocked |
-| Visible installed version | PROBADO: UI version matches backend 1.0.0-rc.1; stale 0.5.0 footer corrected |
-| NSIS installation/start/uninstallation | PROBADO for final installer hash: six payload/resources, two shortcuts, registration, installed startup and removal |
-| Personal data preservation | PROBADO: three preexisting settings/history/receipt files retained hashes; test received original preserved |
-| Fresh WebView2 bootstrap / interactive installer | PENDIENTE: runtime already installed; installation test used silent mode |
-| Real signed A → B upgrade | BLOQUEADO: no verified distribution key custody/endpoint; not executed |
-| Physical iPhone Safari / iPad / Mac | PENDIENTE: not exercised in this execution |
+El permiso de red es una operación separada: casilla explícita y UAC. El backend deriva el ejecutable de current_exe y la dirección/puerto del listener. Código fijo embebido comprueba otra vez propiedad del listener, perfil Private y subred RFC1918; crea una regla TCP para ejecutable, dirección/interfaz, puerto y subred exactos, con edge traversal bloqueado. No sobrescribe reglas existentes ni cambia perfiles, router o estado del firewall. La aplicación normal sigue sin elevación. Se probó el rechazo sin consentimiento; **no se ejecutó la concesión real ni se modificó el firewall**. Referencia de parámetros: [Microsoft New-NetFirewallRule](https://learn.microsoft.com/en-us/powershell/module/netsecurity/new-netfirewallrule).
 
-The final backend was rebuilt after correcting REL-01. The final installer hash
-above passed the repeated real UI, audio/browser, 20-file ZIP, >2 GiB bidirectional
-transfer and complete install/start/uninstall validation. Earlier installer hashes
-D3DA3A973D32AD2DBEE414B1D0D5B588113AE518BA6B379F3CF88D9FF1F7C874 and
-698E61DA3AAEEBF9ED5FBDA9AFFB73043A90FA0AD7D1751D2EFCB093662AC053 are
-superseded evaluation builds.
+Se conservan CSP/permisos Tauri, aislamiento de origen/Host/subred, límites, rate limiting, validación de solicitudes y rutas, temporales, prevención de sobrescritura, cancelación y SHA-256. Los diagnósticos técnicos literales conservan sus datos y nombres originales.
 
-Observed Rust PeakWorkingSet64 in the final large-file/production session:
-**40,923,136 bytes**. This excludes WebView2 children and is an observation, not
-a universal memory bound or concurrent-large-file benchmark. PE import inspection
-found Windows system/UCRT libraries, with no Rust/Node/Vite/Npcap import requirement.
+## Interfaz, idiomas y actualizaciones
 
-## Multiple transfers and resource behavior
+- Pantalla principal centrada en conectar, enviar, recibir y transferencias activas. Historial y Ajustes tienen accesos propios; Actualizaciones tiene una vista lateral independiente con icono discreto.
+- Ajustes generales: idioma, apariencia, carpeta actual, conexión automática y notificaciones. Avanzados cerrado inicialmente: interfaz manual, puerto, concurrencia, cuota, HTTPS, diagnóstico y registro, con explicaciones breves.
+- Español, English y Automático centralizados en shared/i18n.ts y shared/en.json. Las claves reutilizables usan texto fuente y parámetros. No se duplican componentes. Cambio en vivo y almacenamiento por cliente; Automático sigue Windows/navegador. Nombres de archivo, rutas, hashes y registros técnicos no se traducen. Las notas de publicación conservan el idioma del distribuidor.
+- Temas claro, oscuro y automático conservados; estados accesibles, teclado, Escape, foco y diseños compactos/responsive. La cabecera móvil permite ajuste de línea para los dos selectores. No se afirma una auditoría WCAG completa ni validación de lectores de pantalla.
+- Pie «WinDrop · versión / by acoro1», enlace al autor y Acerca de con Álvaro C. Gualda. README y guía bilingüe actualizados, avisos de terceros intactos.
+- Actualizaciones muestra versión, estado, notas y progreso cuando está configurado. Preferencia persistente de búsqueda automática, no bloqueante, intervalo de seis horas y throttling backend de quince minutos. Desactivarla evita la comprobación remota automática. Sin firmas configuradas se explica la indisponibilidad y se deshabilitan controles.
+- Instalación de actualizaciones sigue exigiendo consentimiento, firma válida, HTTPS y ninguna operación pendiente/activa. No se ejecutan paquetes sin verificar. No se crea una clave ni se promete una actualización integrada funcional en esta entrega.
 
-IMPLEMENTADO / PROBADO: original bytes in both directions, multiple selection,
-bounded queues/concurrency, per-file/global progress, safe prefix-based resume,
-block replay rejection, no-overwrite reception, empty files and streamed ZIP64.
-Generated fixtures mix WAV, MP3, FLAC, MP4, JPG, PDF and unknown extensions. Those
-buffers test opaque-byte preservation, not validity/decoding of every media
-format. Separate valid WAV/MP3 fixtures exercise audio handling without conversion.
-An additional nine-file real-format suite used the WAV/MP3 fixtures, an official
-IETF CELLAR mono FLAC test vector (CC0), a Blender Big Buck Bunny M4V trailer
-(CC BY 3.0), generated JPEG/PDF, an actual PNG capture, binary and empty file.
-It passed 34 scenario checks including all nine originals each way and all nine
-ZIP-extracted hashes. These include repeated security/cancellation checks and
-are not 34 new unique unit tests. No input was transcoded or altered.
-External media remain local ignored fixtures, not release/source/installer assets.
-FLAC provenance: https://github.com/ietf-wg-cellar/flac-test-files . Video
-attribution: (c) copyright 2008, Blender Foundation / www.bigbuckbunny.org ;
-license: https://peach.blender.org/about/ . Evidence: mixed-media-integration.json.
+## Pruebas
 
-A partially written upload is cancelled while two sibling uploads finish with
-identical disk contents. One stalled download is cancelled while a second
-32 MiB download finishes with a matching SHA-256. Completed files survive global
-cancellation; duplicate received names fail safely; ZIP collision names are
-numbered and originals/manifest hashes are checked. Temporary cleanup is checked
-for normal cancellation/disconnection. Forced-termination orphan recovery remains
-a limitation, as do path-based TOCTOU defenses against a malicious local account.
+Superadas sobre las fuentes actuales:
 
-Independent-process 2/5/10/20 batches run with concurrency two. Configurable 1–4
-admission and saturation/retry behavior also have Rust/UI coverage; not every
-physical device or size/concurrency combination was exhaustively benchmarked.
+- cargo check; cargo test (39 pruebas por defecto y 45 con native-experimental); cargo clippy --all-targets -- -D warnings; cargo fmt --check.
+- TypeScript, compilación frontend Vite y cliente móvil reproducible.
+- 9 pruebas UI unitarias: lotes, progreso, temas, avisos, expiración, idiomas/preferencias y política de cambios de red.
+- Integración independiente debug y Release: lotes 2/5/10/20 en ambos sentidos, 90 comprobaciones, SHA-256, archivo vacío, cancelación concurrente, reanudación, no-clobber y limpieza de temporales.
+- Release WebView2: interfaz embebida con Vite bloqueado, versión consistente, actualizador deshabilitado y rechazo de instalación.
+- Release experiencia: recomendación física privada real, idiomas en vivo/persistencia, Ajustes avanzados cerrado, Actualizaciones separado y permiso sin consentimiento rechazado.
+- Release conexión automática: HTTP y JavaScript 200 desde la LAN del propio PC, QR de la IP de escucha, consentimiento HTTP exigido, autorización recordada para reconectar y token nuevo al reiniciar la conexión.
+- Release UI real: temas, teclado/Escape, tamaños 760×570 y 1280×800, cambio seguro de carpeta, una notificación, historial, Native conservado y caducidad real de 120 segundos con rechazo del token anterior y sustitución automática.
+- npm audit completo: cero vulnerabilidades. RustSec: crypto-bigint vulnerable fuera del grafo distribuido; advertencias de mantenimiento en chrono/rustls-pemfile y advertencias no distribuidas registradas en artifacts/audit-production.json. No se interpretan como garantía de invulnerabilidad.
+- Revisión de patrones de secretos/tamaño: sin hallazgos, incluidos 304 blobs históricos; alcance limitado, no escaneo exhaustivo.
 
-## Security and licensing
+También superadas:
 
-See [SECURITY-AUDIT.md](SECURITY-AUDIT.md) for complete scope and prior findings.
+- Transferencias reales de **2.147.483.665 bytes** en ambos sentidos, SHA-256 y verificación del archivo recibido en disco; memoria acotada. Cliente móvil real en Edge: carga, descarga, vista previa, cancelación, temas e idiomas en vivo.
+- Veinte subidas desde el navegador, ZIP con veinte originales, hashes de disco, verificación del ZIP guardado, progreso global, cancelación individual y cancelación global de cinco solicitudes.
+- La batería detectó una referencia de red antigua que detenía un listener posterior de diagnóstico. Se corrigió la asociación con la dirección gestionada, se añadió una regresión y después pasó la batería de archivos grandes y navegador completa.
+- Instalación NSIS rc.1 → rc.2 en la ruta registrada existente, después de cerrar normalmente la instancia sin listener activo. Binarios rc.1 guardados en C:/Users/amcor/Desktop/Windrop/artifacts/installed-rc1-backup-3c95aea670e145ab8cce55e2f4517c58. Seis recursos requeridos comprobados y herramienta de diagnóstico conservada. Tamaño del instalador: **4.493.910 bytes**.
+- Ejecutable instalado comprobado contra Release: igualdad de todos los bytes excepto los tres del marcador esperado de Tauri BUNDLE_TYPE_VAR_UNK → NSS. El CLI restaura UNK en target/release tras empaquetar NSS; no se ignoran otras diferencias. El verificador inicial que exigía el mismo hash se corrigió para esta diferencia documentada, sin repetir ni forzar la instalación.
+- Arranque instalado con el perfil WebView habitual y sin Vite; versión correcta, actualizador bloqueado, pruebas de idiomas/Ajustes, y Direct sirviendo HTML/JS por la LAN con consentimiento HTTP y reconexión automática. Estas últimas transferencias/QR son pruebas desde este PC, no desde Safari.
+- Tres JSON personales conservaron sus hashes durante los procesos de validación. Las pruebas de transferencias utilizan perfil backend temporal. La comprobación instalada se repitió después de la recompilación final de textos de diagnóstico; el motor de transferencia ya validado no cambió.
 
-- **UPD-02 corrected:** a real TLS server redirecting to local HTTP reproduced
-  the previous client's plaintext fallback. The rejection test failed before
-  the change and passed after applying https_only(true) to both official-plugin
-  clients. This is a medium transport-policy defect, not a demonstrated signature
-  bypass. Mandatory signatures and signed-version binding remain enabled.
-- **REL-01 corrected:** real HTTP verification could arrive before the stream
-  worker published its final state, especially for an empty download. A controlled
-  regression occupying the only blocking worker failed on the old code and passes
-  after bounded asynchronous waiting. Integrity checks remain mandatory; a still-
-  unfinished stream returns a retryable conflict rather than false completion.
-- No new critical/high vulnerability was reproduced in the shipped Direct build.
-  This is not proof none exists. Auth, QR consumption/expiry, approval, sessions,
-  revocation, Host/Origin/CORS/CSRF controls, paths, reparse points, no-clobber
-  writes, resource admission, cancellation, disk hashes, TLS rejection and
-  Tauri capability boundaries are reviewed/tested within the documented scope.
-- RUSTSEC-2026-0387 still affects crypto-bigint 0.5.5 in Native TLS. The advisory
-  requires >=0.7.6; no compatible 0.5.x patch is available. The vulnerable path
-  remains excluded from the default Windows build. Native-enabled distribution
-  is BLOQUEADO; no advisory was globally ignored. Native functionality is preserved.
-- HTTP remains explicitly opt-in plaintext with high-impact LAN interception
-  and alteration risk. QR and SHA-256 do not provide confidentiality or defeat
-  a network attacker replacing HTTP-delivered JavaScript. Sensitive files require
-  already-trusted HTTPS. No custom crypto or certificate-validation bypass.
-- Main license remains MIT. Pinned Owly root LICENSE was retrieved and checked
-  as MIT. No GPL/AGPL declaration appears in the Windows inventory and no GPL
-  OWL source was identified in project code. Third-party notices/license texts
-  and MPL source-availability instructions are bundled. Npcap is optional and
-  not redistributed. This scoped provenance review is not a legal certification.
+Evidencia local: artifacts/rc2-validation-e208b772f7a949bb8737af966f8024a1/result.json, artifacts/direct-integration/result-large-loopback.json, artifacts/browser-batch-integration.json, artifacts/rc2-installation-upgrade.json, artifacts/rc2-installed-smoke.json y artifacts/rc2-auto-connection.json. Capturas actualizadas desde WebView2/Edge reales; no son capturas físicas de Safari.
 
-## CI/CD, failures and signing restrictions
+Los procesos lanzados con --isolated-validation utilizan un perfil backend temporal y el mismo binario Release sin bypass de autenticación. Los hashes de los JSON personales se comparan al finalizar; no se restauran sobrescribiendo datos de una sesión del usuario.
 
-Windows validation and manual draft-release workflows use pinned action commits,
-minimal permissions and no PR signing secrets. Branch CI cancels superseded
-runs and skips documentation-only changes. It builds/tests/audits, generates
-NSIS, exercises production UI/transfers/installation and prints installer hashes.
-The separate manual startup-diagnosis workflow uses only the current private
-draft and no distribution keys. GitHub requires push-level repository access
-to read draft releases, so its single trusted-master job has contents:write;
-checkout credentials are not persisted and the token is scoped only to the
-download step. Normal PR validation retains contents:read and no signing keys.
-The manual signed-release job is disabled until actual custody and protection
-exist, and checks for enforced environment reviewers before receiving key material.
+## Pendientes y riesgos residuales
 
-GitHub environment release exists, but required reviewers were rejected with
-HTTP 422 because the current private-repository plan does not support that
-protection. Repository and environment distribution-secret counts were checked
-as zero. No subscription was purchased. Private vulnerability reporting could
-not be enabled (404); SECURITY.md describes the available private collaborator
-route without inventing an email address.
+1. Safari físico en iPhone e iPad: abrir QR, comparar/aprobar, archivo individual y lotes/ZIP, guardar en Archivos, verificar hashes, suspender/reanudar y probar archivos grandes.
+2. Permiso real con UAC: concesión, cancelación, política corporativa y acceso externo. No se autoriza ni se ejecuta durante esta tarea.
+3. Cambio físico entre Wi-Fi y Ethernet y redes diferentes durante transferencias. Se prueba la política con fixtures, no una desconexión real del sistema.
+4. Actualizador con claves válidas y actualización firmada real entre versiones; Authenticode; instalación inicial de WebView2 sin runtime previo; aceptación interactiva completa del asistente y Windows 10.
+5. La recomendación de una interfaz física privada y el éxito HTTP local no demuestran que el móvil pueda llegar: VPN, aislamiento de clientes, segmentación y políticas pueden impedirlo. HTTP sigue siendo vulnerable a observación/manipulación en la LAN.
 
-Executed failures are not hidden:
+Para la aceptación manual: usar el instalador indicado, abrir WinDrop normalmente, autorizar HTTP solo en una red privada de confianza o configurar HTTPS confiable, revisar el permiso de red si hace falta, escanear desde Safari y registrar los resultados. No desactivar firewall ni abrir puertos del router. No se apaga ni reinicia Windows.
 
-1. Initial local cargo-audit invocation was unavailable on PATH. Rerunning with
-   the existing ignored audit-tools executable completed the actual audit.
-2. The new HTTPS redirect regression failed on the old behavior, then passed
-   after the fix. This was an intentional reproduction, not an unresolved test.
-3. GitHub run 43916821692 failed generated-client freshness due to CRLF checkout.
-   Controlled reproduction and the normalization fix passed locally. Runs
-   43917331417 and 43918257666 were superseded/cancelled after follow-up harness
-   changes; cancelled runs are not successful validation.
-4. A repeated local Edge run stalled on a reused media/download renderer. The
-   owned Node test was inspected, its exact original settings recovered/restored,
-   then only owned test processes were retired. Fresh browser process/profile
-   isolation and bounded CDP requests corrected the harness. The final full
-   local rerun and final installer smoke passed.
-5. Run 43918327647 then exposed REL-01 in the repeated Rust roundtrip test:
-   one premature HTTP 400. The deterministic regression and correction are
-   documented above. The next run passed all Rust suites and 90 independent-
-   process checks, dependency audits and NSIS build. Its real UI stage failed
-   before the app debug endpoint appeared. Startup stderr was not captured by that
-   run. The new sequence installs first to execute the packaged WebView2 prerequisite,
-   reports early process exit, bounds readiness checks and saves startup diagnostics.
-   Later diagnosis confirmed an interactive session, the WinDrop window, WebView2
-   processes and installed runtime 156.0.4314.58. Missing runtime was ruled out.
-   The same final installer passed actual installation/startup/uninstallation on
-   hosted Windows Server 2022 in run 43957668082. Its hash was verified as the
-   final FF63B774... candidate. The unresolved Server 2025 CDP automation issue
-   is retained as a limitation; no sandbox or security policy was disabled.
-6. The first final local installed-app smoke reloaded before the initial WebView2
-   bootstrap completed. Normal startup served all resources successfully and the
-   later smoke passed. The test now waits for initial DOM readiness before its
-   controlled reload and uses bounded CDP calls. A fresh full install/start/uninstall
-   then passed for the final hash with preferences/history/received sentinel preserved.
-7. Previous hosted run: https://github.com/acoro1/WinDrop/actions/runs/43945989159
-   (failed UI startup). Current corrected hosted run:
-   https://github.com/acoro1/WinDrop/actions/runs/43953510367 (failed hosted CDP
-   readiness). The Windows Server 2022 packaged-installer run passed:
-   https://github.com/acoro1/WinDrop/actions/runs/43957668082 . Current full CI:
-   https://github.com/acoro1/WinDrop/actions/runs/43958244711 (**PROBADO: success**).
-   CI now pins windows-2022 for repeatable GUI validation. Superseded or
-   diagnostic-only main runs were cancelled to avoid unnecessary rebuilds; they
-   are not counted as passed. Local checks do not substitute for hosted results.
-   The independently built CI installer hash was
-   9AB09ED053E4E138AB83BD71DFBD04BDFD7396601ABCF66F1D79662A7D2353A0.
-   It is separate from the delivered local FF63B774... artifact; both were
-   installed/tested, and the delivered artifact also passed its own downloaded
-   packaged-installer run on Server 2022. Builds are not claimed byte-reproducible.
+## Recibo de entrega
 
-## Acceptance and manual interventions
-
-| Area | Status |
-| --- | --- |
-| Direct desktop/browser original-file transport | IMPLEMENTADO / PROBADO locally on Windows/Edge |
-| Batches/ZIP/cancellation/integrity | IMPLEMENTADO / PROBADO as scoped above |
-| Windows Release / NSIS | IMPLEMENTADO / PROBADO; unsigned evaluation installer |
-| GitHub source, private visibility and normal push | IMPLEMENTADO / PROBADO |
-| Evaluation prerelease/tag/assets/downloaded hashes | IMPLEMENTADO / PROBADO; private, unsigned, updater disabled |
-| Authenticode trust/publisher/timestamp | BLOQUEADO by missing authorized certificate/provider |
-| Tauri distribution key and auto-updates | BLOQUEADO by missing protected recoverable custody; disabled |
-| Real signed upgrade, wrong-key/tampering rejection and restart/settings retention | BLOQUEADO; not replaced by parser/transport tests |
-| Physical Safari batch/ZIP and trusted HTTPS deployment | PENDIENTE |
-| Native AWDL transport | Experimental, preserved; no verified radio TX/IPv6 AirDrop path |
-| Stable release | BLOQUEADO until outstanding acceptance/signing requirements are resolved |
-
-Required interventions:
-
-1. Establish the authorized publisher identity and provision a trusted
-   code-signing certificate/HSM/cloud account; no key export is required by
-   the prepared store signing hook. Verify executable and installer signatures,
-   timestamp, publisher and chain with SignTool before claiming Authenticode.
-2. Establish protected Tauri private-key custody and an encrypted recovery copy;
-   configure a genuinely protected signing environment or approved isolated
-   signing system. Only then generate the official key pair outside Git and
-   configure the HTTPS distribution endpoint. Never embed a GitHub PAT in clients.
-3. Execute the disposable-account/VM A → B, wrong-key, altered-package, version,
-   interrupted-download and active-transfer acceptance procedure in UPDATES.md.
-4. On a physical iPhone Safari, pair by actual QR/code and approve on Windows;
-   transfer 2/5/10/20 mixed originals both ways, including empty/duplicate files
-   and large audio/video; cancel one active member and then a whole batch;
-   disconnect/reconnect and resume; save/extract the ZIP in Files and compare
-   returned original hashes on Windows. Keep conversion out of the workflow.
-   Repeat using already-trusted HTTPS. Record iOS/device/browser versions.
-5. In a clean disposable Windows environment, exercise first-time WebView2
-   bootstrap, interactive installer, normal-user startup and uninstall retention.
-   Installed LAN reachability/firewall behavior still needs an actual remote
-   device check. No firewall rule may be applied without explicit authorization.
-6. Fix the Native upstream crypto chain before Native-enabled distribution;
-   physically demonstrate AWDL radio transport before any native AirDrop claim.
-
-## Evidence and final environment
-
-Ignored artifacts retain batch-integration.json, cargo-audit.json,
-audit-production.json, npm-audit-current.json, production-validation.json,
-production-validation-large.json, real UI/QR/transfer reports, ZIP/browser
-reports, installation-validation.json and installed-smoke.json. Published README
-images are actual Release WebView2/Edge captures, with the local receive path
-hidden. They do not claim physical Safari validation.
-
-Test-owned multi-GiB originals/temporaries were cleaned by the tests. Only owned
-WinDrop, Edge and test-client processes were stopped; existing settings were
-restored and no personal files were deleted. No firewall/Defender/router/driver
-or trust-root changes were made. **Windows was not shut down, restarted,
-suspended, logged out or closed; VS Code and unrelated applications were left open.**
+Instalación y validación local completadas. Commit/push y CI de GitHub pendientes al preparar este commit. La publicación se registrará en un recibo posterior; no se declara estable.

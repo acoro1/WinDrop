@@ -39,10 +39,12 @@ fn configured(app: &tauri::AppHandle) -> bool {
 pub async fn updates_check(
     app: tauri::AppHandle,
     state: tauri::State<'_, Updates>,
+    check_remote: Option<bool>,
 ) -> Result<Status, String> {
     let mut cache = state.0.lock().await;
     let enabled = configured(&app);
     if enabled
+        && check_remote.unwrap_or(true)
         && cache
             .checked
             .is_none_or(|at| at.elapsed() >= Duration::from_secs(900))

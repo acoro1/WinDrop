@@ -5,8 +5,35 @@ pub fn direct_status(state: tauri::State<'_, DirectTransport>) -> Result<Snapsho
     state.snapshot()
 }
 #[tauri::command]
-pub fn direct_interfaces() -> Result<Vec<Interface>, String> {
-    interfaces()
+pub async fn direct_interfaces() -> Result<Vec<Interface>, String> {
+    tauri::async_runtime::spawn_blocking(interfaces)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn direct_firewall_status() -> Result<network::FirewallStatus, String> {
+    tauri::async_runtime::spawn_blocking(network::firewall_status)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn direct_network_permission(
+    state: tauri::State<'_, DirectTransport>,
+    consent: bool,
+) -> Result<(), String> {
+    let snapshot = state.snapshot()?;
+    let bound = snapshot
+        .listen_address
+        .filter(|_| snapshot.running)
+        .ok_or("Start Direct first")?;
+    let std::net::IpAddr::V4(ip) = bound.ip() else {
+        return Err("IPv4 required".into());
+    };
+    tauri::async_runtime::spawn_blocking(move || network::authorize(ip, bound.port(), consent))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

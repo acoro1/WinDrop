@@ -3,6 +3,7 @@ pub mod commands;
 pub use crate::transport::Transfer;
 mod bundle;
 mod http;
+pub mod network;
 #[cfg(test)]
 mod tests;
 use crate::{
@@ -157,28 +158,9 @@ pub(super) struct Inner {
 #[derive(Clone)]
 pub struct DirectTransport(pub(super) Arc<Inner>);
 
-#[derive(Serialize)]
-pub struct Interface {
-    pub address: String,
-    pub name: String,
-}
+pub use network::Interface;
 pub fn interfaces() -> Result<Vec<Interface>, String> {
-    let mut out = vec![];
-    for iface in if_addrs::get_if_addrs().map_err(|e| e.to_string())? {
-        if let if_addrs::IfAddr::V4(v4) = iface.addr {
-            if (v4.ip.is_private() || v4.ip.is_loopback() || v4.ip.is_link_local())
-                && !out
-                    .iter()
-                    .any(|x: &Interface| x.address == v4.ip.to_string())
-            {
-                out.push(Interface {
-                    address: v4.ip.to_string(),
-                    name: iface.name,
-                });
-            }
-        }
-    }
-    Ok(out)
+    network::interfaces()
 }
 
 impl DirectTransport {

@@ -18,6 +18,7 @@ const theme=value=>evaluate(`document.getElementById('appearance').value=${JSON.
 async function shot(name){const r=await call('Page.captureScreenshot',{format:'png'});await writeFile(join(folder,`${name}.png`),Buffer.from(r.data,'base64'));}
 try{
   await call('Runtime.enable');await call('Page.enable');await until(()=>evaluate(`!!document.getElementById('direct-theme')`));
+  await evaluate(`document.getElementById('direct-language').value='es';document.getElementById('direct-language').dispatchEvent(new Event('change'))`);
   const before=await invoke('direct_status');assert(!before.running&&!before.starting,'Leave an existing Direct server untouched');original=before.settings;
   assert(await evaluate(`!document.getElementById('direct-history-dialog').open&&!document.getElementById('direct-settings-dialog').open&&document.getElementById('direct-active-section').hidden`));
   await theme('dark');assert.equal(await evaluate('document.documentElement.dataset.theme'),'dark');await shot('desktop-dark');
@@ -34,8 +35,10 @@ try{
   const first=join(folder,'first'),next=join(folder,'next');await mkdir(first,{recursive:true});await mkdir(next,{recursive:true});
   await invoke('direct_configure',{settings:{...original,destination:first,tlsCert:null,tlsKey:null,hostname:''}});
   const address=process.env.WINDROP_LAN_IP||'192.168.1.130';
+  await until(()=>evaluate(`Array.from(document.getElementById('direct-interface').options).some(o=>o.value===${JSON.stringify(address)})`));
   await until(()=>evaluate(`document.getElementById('direct-destination').value.includes('first')`));
-  await evaluate(`document.getElementById('direct-interface').value=${JSON.stringify(address)};document.getElementById('direct-port').value='29876';document.getElementById('direct-start').click()`);
+  await evaluate(`document.getElementById('direct-interface').value=${JSON.stringify(address)};document.getElementById('direct-interface').dispatchEvent(new Event('change'));document.getElementById('direct-port').value='29876'`);
+  await until(()=>evaluate(`!document.getElementById('direct-start').disabled`));await evaluate(`document.getElementById('direct-start').click()`);
   assert(await evaluate(`document.getElementById('direct-consent-dialog').open&&!document.getElementById('direct-plaintext').checked`));
   await evaluate(`document.getElementById('direct-confirm-start').click()`);assert(!(await invoke('direct_status')).running,'HTTP must require consent');
   await evaluate(`document.getElementById('direct-plaintext').checked=true;document.getElementById('direct-confirm-start').click()`);
@@ -57,14 +60,16 @@ try{
   await until(()=>evaluate(`document.getElementById('direct-active-section').hidden`));
   await evaluate(`document.getElementById('direct-history-open').click()`);assert(await evaluate(`document.getElementById('direct-history').textContent.includes('UI integration device')&&document.getElementById('direct-history').textContent.includes('folder-test.wav')`));await shot('history-light');await evaluate(`document.getElementById('direct-history-dialog').close()`);
   await invoke('direct_rotate');await until(()=>evaluate(`!!document.querySelector('#direct-qr img')`));await shot('connected-light');await theme('dark');await shot('connected-dark');await theme('light');
-  console.log('Waiting for real 120-second invitation expiry; no clock simulation.');
-  await until(async()=>!(await invoke('direct_status')).url,135000);
-  await until(()=>evaluate(`!document.querySelector('#direct-qr img')&&document.getElementById('direct-copy').disabled&&document.getElementById('direct-expiry').textContent.includes('caducada')`));await shot('qr-expired-light');
+  const priorInvitation=(await invoke('direct_status')).url;
+  console.log('Waiting for real 120-second invitation expiry and automatic replacement; no clock simulation.');
+  await until(async()=>{const current=await invoke('direct_status');return !!current.url&&current.url!==priorInvitation;},135000);
+  const expired=await fetch(base+'/api/pair',{method:'POST',headers:{'X-WinDrop':'1','Content-Type':'application/json'},body:JSON.stringify({token:new URL(priorInvitation).hash.slice(1),name:'Expired invitation test'})});assert.equal(expired.status,401);
+  await until(()=>evaluate(`!!document.querySelector('#direct-qr img')&&!document.getElementById('direct-copy').disabled`));await shot('qr-renewed-light');
   for(const [width,height] of [[760,570],[1280,800]]){await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});assert(await evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth+1'));await shot(`desktop-${width}`);}
   await call('Emulation.clearDeviceMetricsOverride');
   await evaluate(`document.querySelector('a[href="#native-mode"]').click()`);assert(await evaluate(`!document.getElementById('native-mode').hidden&&!!document.getElementById('capture')`));await shot('native-neutral');await evaluate(`document.querySelector('a[href="#direct-mode"]').click()`);
   assert.equal(errors.length,0);assert(await evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth+1'));
   const result={passed:true,historyInitiallyHidden:true,themePersistence:true,systemTheme:true,httpConsent:true,responsive:true,nativePreserved:true,safeDestinationChange:true,singleCompletionToast:true,completedRemovedFromActive:true,realQrExpiry:true,physicalIphoneTested:false};await writeFile(join(folder,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify({folder,...result},null,2));
 }finally{
-  if(started)await invoke('direct_stop');if(original)await invoke('direct_configure',{settings:original});await evaluate(`document.querySelectorAll('dialog[open]').forEach(d=>d.close())`).catch(()=>{});await theme('system').catch(()=>{});ws.close();
+  await evaluate(`localStorage.setItem('windrop.autoConnect','false');Object.keys(localStorage).filter(k=>k.startsWith('windrop.trustedHttp.')).forEach(k=>localStorage.removeItem(k));`).catch(()=>{});if(started)await invoke('direct_stop');if(original)await invoke('direct_configure',{settings:original});await evaluate(`document.querySelectorAll('dialog[open]').forEach(d=>d.close())`).catch(()=>{});await theme('system').catch(()=>{});ws.close();
 }
