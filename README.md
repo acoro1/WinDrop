@@ -56,8 +56,9 @@ The owner previously reported Windows/iPhone single-file transfers.
 **Physical Safari/iPad/Mac verification of the new batch/ZIP path is pending.**
 
 Repository: [acoro1/WinDrop](https://github.com/acoro1/WinDrop), currently private.
-Authorized users can obtain evaluation packages from the private Releases page.
+Authorized users can obtain the [1.0.0-rc.3 evaluation prerelease](https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.3).
 The published installer is unsigned, with automatic updates disabled.
+[The rc.3 Windows CI run passed](https://github.com/acoro1/WinDrop/actions/runs/44130424185).
 The exact publication state, local installer and hash are recorded in
 [FINAL-REPORT.md](docs/FINAL-REPORT.md).
 Run the NSIS installer as the current user; it includes shortcuts, uninstaller

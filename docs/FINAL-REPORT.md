@@ -99,9 +99,15 @@ Eventos observados: A detectó B; una transferencia pendiente impidió instalar 
 | SHA-256 | `66AF5F840A17C3CF35EB3835241E76B08ABB24AD3CE15B5690EE731C91BEDBFE` |
 | Authenticode | NotSigned; no certificado de editor válido, no se presenta como firmado |
 | Firma actualizador producción | No activada; firmas A/B solo para validación independiente |
-| Código/commit/CI/Release | Pendientes de recibo tras validación y publicación privada |
+| Código validado | `bf6db6759a1cf624372a16314f376262aa33fd61`, push normal a master y tag anotado `v1.0.0-rc.3` |
+| CI Windows | [44130424185](https://github.com/acoro1/WinDrop/actions/runs/44130424185): SUCCESS, Windows Server 2022, 14 min 28 s; incluye NSIS y pruebas reales de producción |
+| GitHub Release | [Prerelease privada v1.0.0-rc.3](https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.3), publicada 2026-11-17 20:50:45 UTC; cinco archivos, no estable |
 | Commit del informe | Resolver con `git log -1 --format=%H -- docs/FINAL-REPORT.md`; un commit no puede incluir literalmente su propio hash |
 | Autor | Álvaro C. Gualda · [acoro1](https://github.com/acoro1) |
+
+Los cinco archivos se descargaron de nuevo con acceso autorizado tanto del borrador como de la prerelease publicada y sus SHA-256 coincidieron con los entregables locales. La API confirma que el repositorio sigue PRIVATE y la Release es prerelease, no borrador. El producto independiente de validación del actualizador se desinstaló después de guardar su resultado, sin alterar la instalación principal, datos personales ni firewall.
+
+Al finalizar las pruebas locales se reabrió la instalación habitual sin opciones de depuración: PID **17268**, versión **1.0.0-rc.3**, listener **192.168.1.130:29876**, HTTP/JS **200** y cliente empaquetado de **66.379 bytes**. Se deja abierta para la prueba física. Esto sigue siendo una comprobación desde el propio Windows.
 
 Evidencias locales ignoradas por Git: `artifacts/rc3-diagnostics/`, `artifacts/installed-validation-1.0.0-rc.3.json`, `artifacts/rc2-validation-40296ee52a1f4a68b83838fa280a4601/result.json`, `artifacts/updater-validation/result.json`. Sus nombres históricos no cambian el ejecutable instalado rc.3 efectivamente comprobado. No se publican tokens QR, cookies, claves ni configuración personal.
 
