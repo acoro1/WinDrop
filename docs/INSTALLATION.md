@@ -4,7 +4,7 @@ Target: Windows 10/11 x64 with WebView2. NSIS installs for the current user and
 bootstraps WebView2 when missing; Microsoft's bootstrapper may need Internet.
 Direct requires no Npcap, drivers, Node.js, Rust, Vite or VS Code after installation.
 
-Private evaluation packages are for authorized repository users, with no stable release. Obtain the installer/hash from
+Public evaluation packages are available from GitHub Releases. Obtain the installer/hash from
 [FINAL-REPORT.md](FINAL-REPORT.md), and verify with Get-FileHash -Algorithm SHA256.
 It lacks Authenticode signing. Do not disable SmartScreen or Defender.
 Launch the installer, follow its wizard, then run WinDrop without administrator
@@ -26,7 +26,9 @@ see FINAL-REPORT.md for exact scope and remaining physical acceptance. Back up c
 
 ## Firewall
 
-No rule is modified automatically. Development and installed executables have
+The interactive installer explains the local network requirement. WinDrop
+checks the selected network on first use and offers a consent dialog if a grant
+is needed. No rule is modified automatically. Development and installed executables have
 different paths and need distinct permissions. The rc.3 investigation proved
 that the existing rule allowed only the debug executable, while default inbound
 traffic was blocked. The installed executable now has its own reviewed UAC grant;
@@ -39,8 +41,11 @@ interface and RFC1918 remote subnet. Tick consent and approve Windows UAC.
 Only this helper is elevated; ordinary WinDrop runs without administrator rights.
 Public profiles are reported and never changed automatically. Edge traversal is
 blocked; no router ports or global firewall settings are modified.
+If the user declines UAC or organization policy blocks local grants, the app
+can still open. Incoming LAN traffic remains subject to Windows policy.
 
-Existing valid permissions are reused. Changed port/subnet/interface requires
+Existing valid permissions are reused without UAC. A changed local IP, port,
+subnet or interface can require
 review of a new plan; stale plans are refused. Only verified WinDrop-owned rules
 for the current executable can be repaired or removed. Other applications' rules
 and debug permissions are untouched. A changed installation path requires a new
@@ -61,18 +66,15 @@ Only after explicit owner authorization may an elevated PowerShell repeat with
 -Apply. Use -Remove -Apply to remove the matching WinDrop-owned rule. Existing
 rules are never overwritten; removal verifies its executable/ownership. Network
 profiles, unrelated rules, router ports and firewall state are never changed.
-The rc.3 installed grant was applied and verified. Real elevated deletion and
-recreation remain pending because their UAC test did not complete. Physical
-Safari and remote LAN acceptance remain pending too; localhost or own-LAN HTTP
-200 must not be interpreted as an external-device test.
+The installed grant was applied and verified in the prior rc.3 work. The
+owner confirmed physical transfers over HTTP on rc.4. Elevated mutation,
+interactive installer prompts and physical Safari HTTPS remain acceptance tests
+for rc.5.
 
 ## HTTPS
 
-Stop Direct, configure PEM certificate/key and optionally its DNS hostname, then
-start it. The certificate must already be trusted by Safari and cover the IP/name.
-DNS must resolve only to the chosen IPv4. Do not publish certificate private
-keys. WinDrop never installs roots or disables TLS checks. HTTP requires explicit
-consent and remains vulnerable to network interception and modification.
+See [Direct HTTPS](TLS.md) for trusted chain, key, DNS and browser checks.
+HTTP requires explicit consent and remains plaintext.
 
 ## Signing status
 
@@ -80,6 +82,4 @@ See [SIGNING.md](SIGNING.md) for the actual certificate-store inspection and
 prepared Authenticode hook. The rc.3 production candidate has no Authenticode
 or production updater signature and does not advertise working automatic updates.
 A separate disposable signed A → B validation passed; it is not a production feed.
-A private
-GitHub prerelease, if listed in the final report, requires repository access.
 Always compare the exact SHA-256 against the report and Release asset checksum.

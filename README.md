@@ -52,11 +52,13 @@ editor or Npcap. Use a private LAN that permits communication between devices.
 The browser client is designed for modern Safari and Chromium/Firefox; this
 execution verifies Edge/WebView2 on Windows 11 x64. Windows 10 and other
 browsers remain compatibility targets, not new physical verification results.
-The owner previously reported Windows/iPhone single-file transfers.
-**Physical Safari/iPad/Mac verification of the new batch/ZIP path is pending.**
+The owner verified rc.4 on iPhone/iPad with QR pairing, both transfer directions,
+multiple files and completed progress. Physical Safari HTTPS acceptance for
+rc.5 remains pending.
 
-Repository: [acoro1/WinDrop](https://github.com/acoro1/WinDrop), currently private.
-Authorized users can obtain the [1.0.0-rc.3 evaluation prerelease](https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.3).
+The [source repository](https://github.com/acoro1/WinDrop) and
+[rc.3 evaluation prerelease](https://github.com/acoro1/WinDrop/releases/tag/v1.0.0-rc.3)
+are public. rc.4 is the known working installation and rc.5 is a local candidate.
 The published installer is unsigned, with automatic updates disabled.
 [The rc.3 Windows CI run passed](https://github.com/acoro1/WinDrop/actions/runs/44130424185).
 The exact publication state, local installer and hash are recorded in
@@ -64,6 +66,15 @@ The exact publication state, local installer and hash are recorded in
 Run the NSIS installer as the current user; it includes shortcuts, uninstaller
 and a WebView2 bootstrapper. This candidate lacks Authenticode signing. Do not
 disable SmartScreen, Defender or the firewall. See [installation](docs/INSTALLATION.md).
+
+## Code signing policy
+
+The published candidate is unsigned. The proposed release process verifies
+Windows publisher, signature and timestamp for each signed build before release.
+SmartScreen uses reputation and may still warn for a validly signed release.
+See the [Code signing policy and privacy statement](CODE-SIGNING-POLICY.md),
+the [SignPath application dossier](SIGNPATH-APPLICATION.md) and the
+[signing setup](docs/SIGNING.md).
 
 ## Usage
 
@@ -90,7 +101,9 @@ Keep Safari open while uploading. Preview depends on browser/codec support.
 read/alter files, replace the client and hashes, or steal a session. QR approval
 and SHA-256 do not defeat an active HTTP intermediary. Sensitive files require
 HTTPS with a certificate already trusted by the browser and valid for the
-selected IP/DNS name. WinDrop does not install trust roots or bypass TLS checks.
+selected IP/DNS name. rc.5 preflights the public chain and name before issuing a
+TLS invitation. Public certificate provisioning and physical browser validation
+are described in [HTTPS for Direct](docs/TLS.md).
 
 Direct binds one selected local IPv4, validates subnet/Host/Origin/mutation
 headers, uses HttpOnly/SameSite cookies, bounds metadata and streams, and
@@ -106,10 +119,10 @@ checks, throttle failures, show notes/progress, require consent and refuse
 installation during pending/active transfers. Only newer SemVer packages with
 valid signatures are accepted. Preferences live outside the installation.
 
-This candidate intentionally reports distribution configuration pending: no
-verified signing-key custody or distribution endpoint is available. It is not
-a successfully tested auto-updating release. [UPDATES.md](docs/UPDATES.md)
-describes key custody, signing and private-repository limitations.
+Public GitHub Releases can serve update assets anonymously. The updater remains
+disabled until recoverable production key custody and an installed, signed
+upgrade through public artifacts have both been validated. See
+[update distribution](docs/UPDATE-DISTRIBUTION.md).
 
 ## Build, tests and contribution
 

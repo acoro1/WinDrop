@@ -1,9 +1,8 @@
 # Release procedure and gates
 
-Current candidate: 1.0.0-rc.1. This execution started at clean master c3f3530.
-Repository: https://github.com/acoro1/WinDrop (private; created with owner authorization).
-artifacts/before-finalization.bundle preserves the original Git history.
-Do not change visibility without permission or force-push.
+The [source and evaluation releases](https://github.com/acoro1/WinDrop/releases)
+are public. [The current report](FINAL-REPORT.md) records the verified artifact
+hashes, the working installation and the remaining acceptance checks.
 
 ## Validation
 
@@ -35,7 +34,7 @@ N → N+1 upgrade/reopen/preference-retention tests in a controlled Windows acco
 
 ## Build and sign
 
-npm run build -- --ci --bundles nsis embeds the generated web resources and
+npm run build -- --ci --bundles nsis remaps local Rust source paths, embeds the generated web resources and
 outputs the installer under src-tauri/target/release/bundle/nsis. Old installers
 are not evidence for the candidate. Record exact hash and commit. Normal builds
 exclude native-experimental and integration-harness. Include full dependency
@@ -52,10 +51,10 @@ For acoro1/WinDrop, verify owner/name, authentication, visibility, branch
 protection and remote history. Fetch before a normal push; preserve others' work.
 Review staged secrets, .gitignore, licenses and large files. Verify the remote
 branch SHA after pushing. Publish tags/Releases only once all gates pass.
-Upload installer, SHA256SUMS, updater artifacts/signatures/manifest and notices
-as Release assets, never normal Git history. Verify links/downloads. Private
-distribution must not rely on tokens embedded in clients. Never publish stable
-with unresolved critical/high findings. No missing-key release may claim updates.
+Upload installer, SHA256SUMS, signed updater assets when configured, and notices
+as Release assets. Verify anonymous downloads and check that build paths and
+diagnostic data are absent from candidate artifacts. Stable publication
+requires explicit approval and passed distribution checks.
 
 ## Repeatable production and installer verification
 
@@ -74,10 +73,8 @@ resources and installed startup with Vite blocked, uninstalls, and checks origin
 settings/history and a received-file sentinel. WebView2 is already installed, so
 fresh bootstrap and interactive wizard testing remain manual acceptance items.
 
-The manual signing job is disabled until WINDROP_RELEASE_SIGNING_ENABLED is true
-and its API preflight finds enforced environment reviewers. GitHub rejected
-required reviewers for the current private-repository billing plan (422). The
-created release environment currently has no enforced approval protection and
-contains no uploaded distribution secrets. Do not enable signing or add keys
-until the environment/account supports real protection or an approved isolated
-signing runner/vault is configured. No subscription was purchased.
+The draft updater job requires WINDROP_RELEASE_SIGNING_ENABLED, enforced
+environment reviewers, recoverable signing-key custody and a validated public
+A → B upgrade. The independently gated SignPath job prepares a review artifact
+after provider approval. [Signing policy](SIGNING.md) and
+[public update validation](UPDATE-DISTRIBUTION.md) describe their prerequisites.

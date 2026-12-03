@@ -13,7 +13,7 @@ Fecha: 2026-11-17. **Versión de evaluación, no estable. La conectividad físic
 | Commit final | Resolver con `git log -1 --format=%H -- docs/FINAL-REPORT.md`; el hash de un commit no puede incluirse literalmente en el propio contenido que determina ese hash. El tag de publicación identifica el código entregado y el recibo posterior documenta la publicación sin reescribir el tag. |
 | Código validado | 027c3b1d2d44c3430425a456b13d680a800d4d3f; push normal a origin/master, sin force push |
 | CI Windows | [Ejecución 44100223725](https://github.com/acoro1/WinDrop/actions/runs/44100223725): SUCCESS; trabajo desktop completado en 13 min 3 s sobre Windows Server 2022 |
-| Instalador | C:\Users\amcor\Desktop\Windrop\artifacts\WinDrop_1.0.0-rc.2_x64-setup.exe |
+| Instalador | `artifacts/WinDrop_1.0.0-rc.2_x64-setup.exe` |
 | Salida NSIS | src-tauri/target/release/bundle/nsis/WinDrop_1.0.0-rc.2_x64-setup.exe |
 | SHA-256 | 71708C91CE39C2E216F186A12D2C22C39C611CAAD7AE8F3DE29364B30FDC97B6 |
 | Authenticode | NotSigned; no se presenta como firmado |
@@ -83,7 +83,7 @@ También superadas:
 - Transferencias reales de **2.147.483.665 bytes** en ambos sentidos, SHA-256 y verificación del archivo recibido en disco; memoria acotada. Cliente móvil real en Edge: carga, descarga, vista previa, cancelación, temas e idiomas en vivo.
 - Veinte subidas desde el navegador, ZIP con veinte originales, hashes de disco, verificación del ZIP guardado, progreso global, cancelación individual y cancelación global de cinco solicitudes.
 - La batería detectó una referencia de red antigua que detenía un listener posterior de diagnóstico. Se corrigió la asociación con la dirección gestionada, se añadió una regresión y después pasó la batería de archivos grandes y navegador completa.
-- Instalación NSIS rc.1 → rc.2 en la ruta registrada existente, después de cerrar normalmente la instancia sin listener activo. Binarios rc.1 guardados en C:/Users/amcor/Desktop/Windrop/artifacts/installed-rc1-backup-3c95aea670e145ab8cce55e2f4517c58. Seis recursos requeridos comprobados y herramienta de diagnóstico conservada. Tamaño del instalador: **4.493.910 bytes**.
+- Instalación NSIS rc.1 → rc.2 en la ruta registrada existente, después de cerrar normalmente la instancia sin listener activo. Binarios rc.1 guardados en una copia de seguridad local bajo `artifacts/`. Seis recursos requeridos comprobados y herramienta de diagnóstico conservada. Tamaño del instalador: **4.493.910 bytes**.
 - Ejecutable instalado comprobado contra Release: igualdad de todos los bytes excepto los tres del marcador esperado de Tauri BUNDLE_TYPE_VAR_UNK → NSS. El CLI restaura UNK en target/release tras empaquetar NSS; no se ignoran otras diferencias. El verificador inicial que exigía el mismo hash se corrigió para esta diferencia documentada, sin repetir ni forzar la instalación.
 - Arranque instalado con el perfil WebView habitual y sin Vite; versión correcta, actualizador bloqueado, pruebas de idiomas/Ajustes, y Direct sirviendo HTML/JS por la LAN con consentimiento HTTP y reconexión automática. Estas últimas transferencias/QR son pruebas desde este PC, no desde Safari.
 - Tres JSON personales conservaron sus hashes durante los procesos de validación. Las pruebas de transferencias utilizan perfil backend temporal. La comprobación instalada se repitió después de la recompilación final de textos de diagnóstico; el motor de transferencia ya validado no cambió.

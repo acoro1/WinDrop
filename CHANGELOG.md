@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.0-rc.5 — Local security and distribution candidate
+
+- Require a publicly trusted TLS chain, valid identity and matching key before
+  starting Direct in HTTPS mode. Keep explicit HTTP consent on trusted networks.
+- Explain the local network permission in interactive NSIS installations. Reuse
+  Windows' valid permission without requesting elevation and retain previously
+  authorized WinDrop scopes for other networks.
+- Prepare an approval-gated Authenticode build and signature verification.
+  Keep the production updater disabled pending public signed upgrade evidence.
+
+## 1.0.0-rc.4 — Local evaluation
+
+- Close each Direct upload batch from confirmed file results. Lost responses can
+  be reconciled with the server's SHA-256 receipt, even after the live cache is
+  pruned. Late progress cannot reopen completed files.
+- Allow overlapping batches. Report rejected, cancelled and failed files
+  alongside verified successes, and move finished files into history.
+- Preserve explicit verification of files saved by the browser and add
+  installed-Release regression coverage for delayed responses and mixed batches.
+
 ## 1.0.0-rc.3 — 2026-11-17
 
 Evaluation candidate; external LAN/Safari acceptance and production update distribution remain pending.

@@ -1,5 +1,12 @@
 # Estado verificable de WinDrop
 
+## 1.0.0-rc.5 — evaluación local
+
+La instalación de referencia rc.4 fue comprobada por el propietario con
+iPhone e iPad. rc.5 prepara HTTPS con certificado público, firma de Windows
+y distribución. Consulta [el informe actual](FINAL-REPORT.md) para los
+resultados de la compilación, instalación y pruebas pendientes.
+
 ## 1.0.0-rc.3 — 2026-11-17
 
 La regla inicial apuntaba solo al ejecutable debug; la instalación real carecía

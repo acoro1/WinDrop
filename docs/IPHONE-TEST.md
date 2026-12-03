@@ -88,14 +88,54 @@ Safari sigue pendiente del usuario. Véase [regla y retirada](DIRECT.md).
    iOS/Safari, resultado de ambas direcciones y hashes reales. Hasta entonces
    **Safari/iPhone físico permanece pendiente**.
 
-### Matriz física pendiente
+### Regresión de lotes en la Release instalada 1.0.0-rc.4
+
+El propietario confirmó en iPhone/iPad el escaneo del QR, los envíos en ambas
+direcciones, varias transferencias y la finalización correcta del progreso en
+rc.4. No reportó tamaños, hashes individuales ni versiones de iOS en esta
+confirmación. La matriz siguiente documenta las pruebas detalladas que se
+pueden repetir y la aceptación física de HTTPS en rc.5 sigue pendiente.
+
+1. Cierra WinDrop e instala la prerelease de prueba en la misma ruta de rc.3
+   para conservar el permiso de red de ese ejecutable. Abre WinDrop, comprueba
+   la versión en la barra lateral y elige una carpeta de recepción vacía.
+   Conecta Windows y el iPhone a la misma red privada.
+2. Abre Direct, escanea un QR nuevo con Cámara y abre la página en Safari.
+   Compara el código de emparejamiento y aprueba el dispositivo en Windows.
+3. Desde **Archivos** en Safari, envía lotes de 1, 2, 5, 6, 10 y 20 archivos
+   con nombres únicos. Incluye un archivo vacío, un WAV o MP3 y un archivo
+   de varios GiB. En Windows, pulsa **Aceptar pendientes**. Repite varios
+   lotes en el mismo emparejamiento e inicia dos lotes antes de aceptarlos.
+4. Comprueba en Safari que cada lote muestre **Verificando integridad** durante
+   la comprobación, los contadores finales correctos y una sola notificación
+   **Lote finalizado** con las notificaciones activadas. Comprueba que sus
+   filas salgan de la actividad y aparezcan en el historial. Inicia el
+   siguiente lote en cuanto termine el anterior.
+5. Cancela un archivo de un lote mientras los demás siguen. Rechaza otro
+   desde Windows. Comprueba que el lote indique cero pendientes y conserve los
+   resultados de los demás archivos. Corta y repón la Wi-Fi durante otro
+   envío, reanúdalo y comprueba que el prefijo se valida antes de continuar.
+6. Repite de Windows a Safari con originales y un ZIP. Guarda las descargas
+   en **Archivos** y vuelve a seleccionarlas desde **Verificar archivo
+   descargado**. El envío debe quedar pendiente de verificación hasta que
+   Safari calcule el SHA-256 y Windows confirme la recepción del resultado.
+7. Compara el SHA-256 de cada original con el de la copia recibida. En Windows
+   puedes usar `Get-FileHash -Algorithm SHA256 -LiteralPath 'C:\ruta\archivo.wav'`.
+   Anota la versión de iOS, los tamaños, los contadores finales, los hashes
+   y cualquier error concreto.
+
+### Matriz física de desarrollo
 
 1. Mantener una sola sesión `npm run dev`. Conectar PC/iPhone a la misma LAN
    privada sin aislamiento entre clientes. Elegir en Direct la IP Wi-Fi real.
-2. Elegir carpeta de recepción. Configurar HTTPS con nombre/IP y certificado de
-   confianza, o confirmar HTTP sin cifrado solo en una red privada de confianza.
-   No saltarse advertencias TLS. Una CA propia requiere instalación y confianza
-   manual explícitas en iOS; [detalles](DIRECT.md).
+2. Elegir carpeta de recepción. Configurar HTTPS con un nombre y una cadena
+   pública válida o confirmar HTTP sin cifrado en la red privada de confianza.
+   Para aceptar HTTPS, comprobar que el nombre exacto resuelve a WinDrop en
+   ambos dispositivos y que Safari y un navegador Windows abren la URL del QR
+   sin avisos de certificado. Usar archivos sintéticos para confirmar en una
+   captura de la conexión autorizada que los datos de aplicación viajan como
+   registros TLS, y registrar solo resultado, versión TLS y hashes de prueba.
+   [Requisitos y aprovisionamiento](TLS.md).
 3. Iniciar Direct, escanear QR con Cámara y abrir Safari. Solicitar conexión,
    comparar los seis dígitos con Windows y aprobar allí.
 4. Seleccionar/arrastrar en Windows un WAV 24 bits/96 kHz, MP3, un formato no
