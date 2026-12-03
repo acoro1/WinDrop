@@ -6,9 +6,18 @@ fn main() {
     let _entered = runtime.enter();
     let folder = tempfile::tempdir().unwrap();
     let s = DirectTransport::new(folder.path().join("data"), folder.path().join("received"));
-    runtime
-        .block_on(s.start("127.0.0.1".into(), 0, true))
-        .unwrap();
+    if let Some(directory) = std::env::args_os().nth(1) {
+        let directory = std::path::PathBuf::from(directory);
+        let read = |file| std::fs::read(directory.join(file)).unwrap();
+        let key = zeroize::Zeroizing::new(read("key.pem"));
+        runtime
+            .block_on(s.start_fixture_tls(&read("chain.pem"), &key, &read("ca.pem")))
+            .unwrap();
+    } else {
+        runtime
+            .block_on(s.start("127.0.0.1".into(), 0, true))
+            .unwrap();
+    }
     println!("{}", serde_json::to_string(&s.snapshot().unwrap()).unwrap());
     for line in io::stdin().lock().lines() {
         let input: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();

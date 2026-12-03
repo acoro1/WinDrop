@@ -1,6 +1,7 @@
 // Independent Node HTTP client -> actual Tauri Rust server; optional Edge UI.
 // Session secrets remain in memory. Only redacted assertions are printed.
 import assert from 'node:assert/strict';
+import { createReadStream } from 'node:fs';
 import { mkdir,writeFile,readFile,stat,open,unlink } from 'node:fs/promises';
 import { resolve,join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -73,7 +74,16 @@ try{
     console.log('Testing >2 GiB: download verified; uploading verified blocks.');
     const up=await api('/api/uploads','POST',{name:'large-received.bin',size:total});await desktop.invoke('direct_receive',{id:up.id,accept:true});
     for(let offset=0;offset<total;offset+=chunk.length){const part=chunk.subarray(0,Math.min(chunk.length,total-offset));const r=await fetch(`${base}/api/uploads/${up.id}/block?offset=${offset}`,{method:'PUT',headers:{Cookie:cookie,'X-WinDrop':'1','X-Block-Sha256':sha(part)},body:part});assert.equal(r.status,200);await r.arrayBuffer();}
-    console.log('Testing >2 GiB: verifying actual received disk bytes.');await api(`/api/uploads/${up.id}/complete`,'POST',{sha256:expected});assert.equal((await stat(join(received,'large-received.bin'))).size,total);output.largeBytes=total;
+    console.log('Testing >2 GiB: verifying actual received disk bytes.');
+    const largeReceipt=await api(`/api/uploads/${up.id}/complete`,'POST',{sha256:expected});
+    assert.equal(largeReceipt.phase,'completed');
+    assert.equal(largeReceipt.sha256,expected);
+    const savedPath=join(received,'large-received.bin');
+    assert.equal((await stat(savedPath)).size,total);
+    const savedHash=createHash('sha256');
+    for await(const part of createReadStream(savedPath,{highWaterMark:4*1024*1024}))savedHash.update(part);
+    assert.equal(savedHash.digest('hex'),expected);
+    output.largeBytes=total;
     await desktop.invoke('direct_share',{paths:[source,mp3source]});
   }
   if(process.argv.includes('--browser')){
@@ -110,7 +120,7 @@ try{
     const cancelled=await until(async()=>{const s=await desktop.invoke('direct_status');return s.transfers.find(t=>t.peerId===phone.id&&t.direction==='incoming'&&t.phase==='pending');});
     await browser.evaluate(`Array.from(document.querySelectorAll('#jobs button')).find(b=>!b.disabled&&b.textContent==='Cancelar y borrar temporal').click()`);
     await until(async()=>{const s=await desktop.invoke('direct_status');return s.transfers.find(t=>t.id===cancelled.id)?.phase==='cancelled';});
-    await until(()=>browser.evaluate(`Array.from(document.querySelectorAll('#jobs article')).some(r=>r.textContent.includes('Cancelada')&&!r.textContent.includes('Pausada'))`));
+    await until(()=>browser.evaluate(`document.querySelector('#transfer-${cancelled.id}')?.dataset.phase==='cancelled'&&document.getElementById('jobs').children.length===0`));
     assert(await browser.evaluate(`!document.getElementById('mobile-history').open`));
     assert(await browser.evaluate(`document.querySelectorAll('#toast-stack .toast').length<=1`),'Compact screens must not be covered by stacked notices');
     assert(await browser.evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth+1'));assert.equal(browser.errors.length,0);output.browser=true;

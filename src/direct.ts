@@ -65,6 +65,7 @@ type State = {
     qrSvg: string | null;
     pairingExpiresAt: number;
     secure: boolean;
+    managedTls?: boolean;
     settings: Settings;
     devices: Device[];
     files: {
@@ -281,14 +282,17 @@ export function mountDirect(container: HTMLElement, isActive: () => boolean) {
     mountTheme(el('direct-theme') as HTMLSelectElement);
     function showTls() { el('direct-tls-files').textContent = settings?.tlsCert ? tr `Certificado: ${settings.tlsCert} · Clave ${settings.tlsKey ? translate('seleccionada') : translate('pendiente')}` : translate('HTTP local · sin certificado configurado'); }
     function renderTransfers() {
-        if (state) {
-            const b = batchProgress(state.transfers);
-            el('direct-batch-status').textContent = state.transfers.length + translate(' archivos de la sesión · ') + b.completed + translate(' completados · ') + b.pending + translate(' pendientes · ') + b.failed + translate(' fallidos/cancelados');
-            (el('direct-batch-progress') as HTMLProgressElement).value = b.percent;
-        }
         if (!state)
             return;
-        const all = state.transfers.filter(t => !dismissed.has(t.id) && (!presentation(t).terminal || Date.now() - (dismissTimes.get(t.id) ?? 0) < 6500));
+        const peers = new Set(state.devices.map(device => device.id));
+        const session = new Map(state.transfers.filter(t => peers.has(t.peerId)).map(t => [t.id, t]));
+        for (const t of state.history)
+            if (peers.has(t.peerId) && !session.has(t.id))
+                session.set(t.id, t);
+        const files = [...session.values()], b = batchProgress(files);
+        el('direct-batch-status').textContent = files.length + translate(' archivos de la sesión · ') + b.completed + translate(' completados · ') + b.pending + translate(' pendientes · ') + b.failed + translate(' fallidos/cancelados');
+        (el('direct-batch-progress') as HTMLProgressElement).value = b.percent;
+        const all = files.filter(t => !dismissed.has(t.id) && (!presentation(t).terminal || Date.now() - (dismissTimes.get(t.id) ?? 0) < 6500));
         el('direct-active-section').hidden = !all.length;
         el('direct-transfer-count').textContent = String(all.length);
         const structure = JSON.stringify(all.map(t => [t.id, t.phase, t.error]));
@@ -338,7 +342,7 @@ export function mountDirect(container: HTMLElement, isActive: () => boolean) {
             if (t.error) {
                 const details = document.createElement('details'), summary = document.createElement('summary');
                 summary.textContent = translate('Información del error');
-                details.append(summary, line(t.error));
+                details.append(summary, line(translate(t.error)));
                 row.append(details);
             }
             row.append(actions);
@@ -488,6 +492,7 @@ export function mountDirect(container: HTMLElement, isActive: () => boolean) {
     try { manualAddress=localStorage.getItem('windrop.manualInterface')||'';const savedPort=Number(localStorage.getItem('windrop.port'));if(Number.isInteger(savedPort)&&savedPort>0&&savedPort<=65535)(el('direct-port') as HTMLInputElement).value=String(savedPort); } catch {}
     const trustKey = (n: NetworkInterface) => 'windrop.trustedHttp.' + JSON.stringify([n.networkId, n.address, n.description]);
     const trusted = (n: NetworkInterface) => preference(trustKey(n), false);
+    let managedRetryAt = 0;
     async function scanNetwork(initial = false) {
         if (networkBusy)
             return;
@@ -515,8 +520,11 @@ export function mountDirect(container: HTMLElement, isActive: () => boolean) {
                     await refresh();
                 }
             }
-            if (!autoPaused && !state?.running && !state?.starting && chosen?.private && preference('windrop.autoConnect', true) && (state?.settings.tlsCert || trusted(chosen))) {
-                await start(trusted(chosen));
+            const tls = state?.managedTls || state?.settings.tlsCert;
+            if (!autoPaused && !state?.running && !state?.starting && chosen?.private && preference('windrop.autoConnect', true) && (tls || trusted(chosen))
+                && (!state?.managedTls || Date.now() >= managedRetryAt)) {
+                if (state?.managedTls) managedRetryAt = Date.now() + 60_000;
+                await start(!tls && trusted(chosen));
             }
             else if (initial && !state?.running)
                 msg(translate(chosen ? 'Activa la conexión para conectar tu móvil de forma segura.' : 'No encontramos una red privada. Comprueba la conexión de Windows y abre Solucionar conexión.'));
@@ -569,7 +577,7 @@ export function mountDirect(container: HTMLElement, isActive: () => boolean) {
             void start(false);
             return;
         }
-        if (state?.settings.tlsCert)
+        if (state?.managedTls || state?.settings.tlsCert)
             void start(false);
         else {
             (el('direct-plaintext') as HTMLInputElement).checked = false;

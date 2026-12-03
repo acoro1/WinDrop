@@ -1,10 +1,11 @@
-# Fixed embedded helper. Inputs are quoted by Rust; no user-supplied shell commands.
+# Fixed embedded helper. Decode the request as data before inspecting policy.
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new()
-$exe='__EXE__';$address='__ADDRESS__';$port=__PORT__;$action='__ACTION__'
-$callerPid='__CALLER_PID__'
-$expectedSubnet='__SUBNET__';$expectedInterface='__INTERFACE__'
-$approvedNames=@(__APPROVED__)
+$request=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__REQUEST__')) | ConvertFrom-Json
+$exe=$request.executable;$address=$request.address;$port=$request.port;$action=$request.action
+$callerPid=$request.callerPid
+$expectedSubnet=$request.subnet;$expectedInterface=$request.interfaceAlias
+$approvedNames=@($request.approvedNames)
 $group='WinDrop.Direct.Managed.v1';$description='WinDrop-owned private LAN permission; schema=1'
 function Bounds([string]$value){
     if($value -match '^(\d+\.\d+\.\d+\.\d+)(?:/(.+))?$'){
@@ -92,6 +93,7 @@ if($action -eq 'remove'){
     exit
 }
 if($before.scope.profile -ne 'Private' -or $before.scope.subnet -ne $expectedSubnet -or $before.scope.interfaceAlias -ne $expectedInterface){throw 'Network scope changed; inspect and authorize again'}
+if($before.status -in @('allowed','defaultAllow')){exit}
 $b=([Net.IPAddress]::Parse($address)).GetAddressBytes();$bits=[int]($expectedSubnet.Split('/')[1]);$min=if($b[0] -eq 10){8}elseif($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31){12}elseif($b[0] -eq 192 -and $b[1] -eq 168){16}else{throw 'RFC1918 required'}
 if($bits -lt $min){throw 'Subnet exceeds private range'}
 if($before.status -in @('blocked','policyBlocked','firewallOff')){throw 'Review existing firewall policy; no automatic changes'}
@@ -100,8 +102,17 @@ if($listener.Count -ne 1 -or (Get-Process -Id $listener[0].OwningProcess).Path -
 $hash=[Security.Cryptography.SHA256]::Create();try{$key=$exe.ToLowerInvariant()+'|'+$address+'|'+$port+'|'+$expectedSubnet+'|'+$expectedInterface;$suffix=([BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($key)))).Replace('-','').Substring(0,16)}finally{$hash.Dispose()}
 $name='WinDrop.Managed.'+$suffix
 $existing=Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
-if($existing){if($name -notin $approvedNames){throw 'Unreviewed rule collision'};Remove-NetFirewallRule -Name $name}
-New-NetFirewallRule -Name $name -DisplayName 'WinDrop Direct (Private LAN)' -Group $group -Description $description -Direction Inbound -Action Allow -Enabled True -Profile Private -Program $exe -Protocol TCP -LocalPort $port -LocalAddress $address -RemoteAddress $expectedSubnet -InterfaceAlias $expectedInterface -EdgeTraversalPolicy Block | Out-Null
-$after=Inspect
-if($after.status -ne 'allowed' -or $name -notin $after.allowRules){throw 'New permission did not become effective'}
-foreach($old in $approvedNames | Where-Object {$_ -ne $name}){Remove-NetFirewallRule -Name $old -ErrorAction Stop}
+$filters=@{Direction='Inbound';Action='Allow';Enabled='True';Profile='Private';Program=$exe;Protocol='TCP';LocalPort=$port;LocalAddress=$address;RemoteAddress=$expectedSubnet;InterfaceAlias=$expectedInterface;EdgeTraversalPolicy='Block'}
+if($existing){
+    if($name -notin $approvedNames -or !(Owned $existing ($existing | Get-NetFirewallApplicationFilter).Program)){throw 'Unreviewed rule collision'}
+    Set-NetFirewallRule -InputObject $existing @filters | Out-Null
+}else{
+    $created=New-NetFirewallRule -Name $name -DisplayName 'WinDrop Direct (Private LAN)' -Group $group -Description $description @filters
+}
+try{
+    $after=Inspect
+    if($after.status -ne 'allowed' -or $name -notin $after.allowRules){throw 'Permission did not become effective'}
+}catch{
+    if($created){Remove-NetFirewallRule -InputObject $created -ErrorAction Stop}
+    throw
+}

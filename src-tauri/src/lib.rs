@@ -385,6 +385,24 @@ pub fn run() {
             } else {
                 (data, destination)
             };
+            let mut arguments = std::env::args_os().skip(1);
+            if let Some(action) = arguments.next() {
+                let result = if action == "--enroll-https" {
+                    let source = arguments.next().ok_or("Falta el archivo de alta HTTPS")?;
+                    Some(direct::managed_tls::enroll(
+                        &data,
+                        std::path::Path::new(&source),
+                    ))
+                } else if action == "--forget-https" {
+                    Some(direct::managed_tls::forget(&data))
+                } else {
+                    None
+                };
+                if let Some(result) = result {
+                    result?;
+                    std::process::exit(0);
+                }
+            }
             app.manage(direct::DirectTransport::new(data, destination));
             Ok(())
         })

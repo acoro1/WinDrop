@@ -5,7 +5,27 @@ const compiled=await build({entryPoints:['shared/ui.ts'],bundle:true,write:false
 const {presentation,TransferTracker,readTheme,saveTheme,themeKey,invitationState,formatBytes}=await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString('base64')}`);
 const file=(phase,id='one')=>({id,phase,name:'audio.wav',direction:'incoming',done:50,size:100});
 const batchCompiled=await build({entryPoints:['shared/batch.ts'],bundle:true,write:false,format:'esm',platform:'node'});
-const {BatchQueue,batchProgress}=await import(`data:text/javascript;base64,${Buffer.from(batchCompiled.outputFiles[0].text).toString('base64')}`);
+const {BatchQueue,batchProgress,mergeTransfer}=await import(`data:text/javascript;base64,${Buffer.from(batchCompiled.outputFiles[0].text).toString('base64')}`);
+test('Un fallo síncrono libera la plaza de la cola',async()=>{
+  const q=new BatchQueue(()=>1);
+  const failed=q.run(()=>{throw Error('file failed');});
+  const next=q.run(async()=>42);
+  await assert.rejects(failed,/file failed/);
+  assert.equal(await next,42);
+});
+test('La confirmación y la verificación sobreviven a eventos repetidos y fuera de orden',()=>{
+  let current=file('receiving');
+  for (const event of [{...file('receiving'),done:30},file('ready'),file('verifying'),file('receiving')])
+    current=mergeTransfer(current,event);
+  assert.equal(current.phase,'verifying');
+  assert.equal(current.done,50);
+  assert.equal(batchProgress([current]).finished,false);
+  const receipt={...file('completed'),done:100};
+  for(const event of [receipt,file('verifying'),file('failed'),receipt])
+    current=mergeTransfer(current,event);
+  assert.equal(current,receipt);
+  assert.equal(batchProgress([current]).finished,true);
+});
 test('Lotes 2, 5, 10 y 20: cola acotada y continuación tras fallo',async()=>{
   for(const count of [2,5,10,20]){let active=0,peak=0,finished=0;const q=new BatchQueue(()=>2);const results=await Promise.allSettled(Array.from({length:count},(_,i)=>q.run(async()=>{active++;peak=Math.max(peak,active);try{await new Promise(r=>setTimeout(r,2));if(i===1)throw Error('file failed');finished++;}finally{active--;}})));assert.equal(peak,2);assert.equal(finished,count-1);assert.equal(results.filter(r=>r.status==='rejected').length,1);}
 });
