@@ -1,12 +1,10 @@
 # Signed update distribution
 
-The source repository remains private. An anonymous HEAD request for the rc.2 installer on its private Release returns HTTP 404. A normal installed client cannot use that address without authentication. No GitHub PAT may be embedded in WinDrop.
+The source repository and published prereleases are public. An anonymous GET of the rc.3 installer returned the same SHA-256 as its published checksum. GitHub Releases is viable for anonymous downloads. Existing public releases lack a production Tauri manifest and signed update assets.
 
 ## Prepared distribution design — authorization required
 
-Use a separate public binary-only repository, for example `acoro1/WinDrop-updates`, only after the owner explicitly authorizes publishing artifacts. Keep the source repository private. Public content would contain versioned NSIS installers, official Tauri signatures, SHA-256 checksums, release notes and channel manifests; never signing private keys, passwords, certificates with private keys, personal configuration or GitHub credentials.
-
-Store an anonymous HTTPS preview manifest at `https://raw.githubusercontent.com/acoro1/WinDrop-updates/main/channels/preview.json`. Each manifest references immutable versioned Release assets in that distribution repository. Do not use `releases/latest` for prereleases: GitHub excludes them from that route. The manifest includes version, publication date, notes and `windows-x86_64` URL/signature. Retain `requireSignedVersion: true`; official signing binds each package to its announced version.
+Use releases in `acoro1/WinDrop` with versioned HTTPS installer URLs and a separately protected preview channel manifest, such as a channel branch containing `channels/preview.json`. The branch and manifest are proposed and have yet to be provisioned. The manifest includes version, publication date, notes and `windows-x86_64` URL/signature. Use a fixed test tag or channel for prereleases. GitHub's `releases/latest` route excludes prereleases. Retain `requireSignedVersion: true`, which binds each package to its announced version, and permit only HTTPS redirects. Use signatures over the final Authenticode-signed NSIS bytes if both systems are enabled.
 
 Before enabling a production build, verify the manifest and installer from a client with no credentials or GitHub session, require HTTPS on redirects, and check the signature against the protected distribution public key. This document is a prepared design, not authorization to publish public artifacts.
 
@@ -18,7 +16,7 @@ Prepare production generation with the official `tauri signer generate --write-k
 
 Copy the encrypted private-key file and public key to an owner-approved protected external backup. Compare hashes and prove recovery by signing a disposable payload with the recovered key and verifying it against the public key. Keep the backup and vault recovery independent of this Windows account. Only then set the custody-confirmed release gate and build with `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in the signing process environment. Clear these variables after signing.
 
-The operator must provide the backup/vault arrangement. Until recovery and anonymous distribution are verified, production updates remain **BLOCKED**, even if a controlled signed A → B test succeeds. Authenticode is separate and is not supplied by a Tauri updater signature.
+The operator must provide the backup/vault arrangement. Before setting `WINDROP_PUBLIC_UPGRADE_VALIDATED`, publish isolated signed test A/B artifacts with a disposable identity and explicit owner authorization. An anonymous Windows client must download the public A installer, read the public HTTPS manifest, reject altered B, refuse installation during active/pending transfers, install signed B after consent and preserve preferences. Archive URLs, hashes and results without secrets. Set the custody gate separately after proving encrypted backup recovery on a trusted host. Keep a documented revocation/rekey plan. A lost Tauri key may require distributing a fresh installer with a new trust key because existing clients pin the old public key.
 
 ## Controlled A → B test
 

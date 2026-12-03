@@ -75,17 +75,18 @@ async fn guard(
         };
         let (local, mask) = c.subnet;
         let same_subnet = (u32::from(ip) & u32::from(mask)) == (u32::from(local) & u32::from(mask));
-        let host = req
-            .headers()
-            .get(header::HOST)
-            .and_then(|h| h.to_str().ok())
-            .or_else(|| req.uri().authority().map(|a| a.as_str()))
-            .unwrap_or("");
+        let host = req.headers().get(header::HOST);
+        let authority = req.uri().authority();
         let expected = c.origin.split_once("://").map(|(_, h)| h).unwrap_or("");
         c.running
             && !c.updating
             && same_subnet
-            && host == expected
+            && (host.is_some() || authority.is_some())
+            && host.is_none_or(|val| {
+                val.to_str()
+                    .is_ok_and(|host| host.eq_ignore_ascii_case(expected))
+            })
+            && authority.is_none_or(|value| value.as_str().eq_ignore_ascii_case(expected))
             && req
                 .headers()
                 .get(header::ORIGIN)
@@ -199,6 +200,19 @@ pub(super) fn owned(s: &DirectTransport, id: &str, peer: &str) -> Result<(), Api
         Err((StatusCode::NOT_FOUND, "Transferencia inexistente"))
     }
 }
+fn owned_transfer<'a>(c: &'a Core, id: &str, peer: &str) -> Result<&'a Transfer, ApiError> {
+    c.transfers
+        .get(id)
+        .map(|entry| &entry.info)
+        .or_else(|| {
+            c.history
+                .iter()
+                .rev()
+                .find(|t| t.id == id && terminal(&t.phase))
+        })
+        .filter(|info| info.peer_id == peer)
+        .ok_or((StatusCode::NOT_FOUND, "Transferencia inexistente"))
+}
 #[derive(Deserialize)]
 struct Pair {
     token: String,
@@ -242,6 +256,7 @@ async fn pair(
         || c.pair_token.is_empty()
         || files::digest(input.token.as_bytes()) != files::digest(c.pair_token.as_bytes())
         || c.pairing_expires_at <= now()
+        || !c.tls_invitation_valid(c.pairing_expires_at)
     {
         return Err((
             StatusCode::UNAUTHORIZED,
@@ -297,7 +312,12 @@ async fn state_view(
     Ok(Json(
         serde_json::json!({"device":d,"secure":c.origin.starts_with("https:"),"blockSize":files::BLOCK_SIZE,"concurrency":c.settings.concurrency,
         "files":if approved {c.sources.values().map(|v|v.info.clone()).collect::<Vec<_>>()}else{vec![]},
-        "transfers":if approved {c.transfers.values().filter(|t|t.info.peer_id==peer).map(|t|t.info.clone()).collect::<Vec<_>>()}else{vec![]}}),
+        "transfers":if approved {
+            c.transfers.values().map(|entry| &entry.info)
+                .chain(c.history.iter().filter(|t| terminal(&t.phase) && !c.transfers.contains_key(&t.id)))
+                .filter(|t| t.peer_id == peer)
+                .collect::<Vec<_>>()
+        }else{vec![]}}),
     ))
 }
 #[derive(Deserialize)]
@@ -382,27 +402,34 @@ async fn upload_status(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let peer = auth(&s, &h, ip, true)?;
-    owned(&s, &id, &peer)?;
     let (info, upload) = {
         let c = s.lock();
-        (
-            c.transfers
-                .get(&id)
-                .ok_or((StatusCode::NOT_FOUND, "Transferencia caducada"))?
-                .info
-                .clone(),
-            c.uploads.get(&id).cloned(),
-        )
+        let info = owned_transfer(&c, &id, &peer)?;
+        if info.direction != "incoming" {
+            return Err((StatusCode::NOT_FOUND, "Recepción inexistente"));
+        }
+        (info.clone(), c.uploads.get(&id).cloned())
     };
-    // Final verification owns the temporary file; status polling must stay responsive.
-    let prefix = if info.phase == "verifying" {
-        None
-    } else {
-        tokio::task::spawn_blocking(move || {
-            upload.map(|u| files::hex(&u.lock().unwrap().hash.clone().finalize()))
-        })
-        .await
-        .map_err(|_| bad("No se pudo consultar el prefijo"))?
+    let (info, prefix) = match upload {
+        Some(upload) if info.phase != "verifying" => {
+            // Match the block writer's lock order and read the offset and hash
+            // together. Verification may already own the file.
+            tokio::task::spawn_blocking(move || {
+                let upload = upload.try_lock();
+                let c = s.lock();
+                let info = owned_transfer(&c, &id, &peer)?.clone();
+                let prefix = upload
+                    .ok()
+                    .filter(|_| {
+                        matches!(info.phase.as_str(), "ready" | "receiving" | "interrupted")
+                    })
+                    .map(|u| files::hex(&u.hash.clone().finalize()));
+                Ok::<_, ApiError>((info, prefix))
+            })
+            .await
+            .map_err(|_| bad("No se pudo consultar el prefijo"))??
+        }
+        _ => (info, None),
     };
     Ok(Json(
         serde_json::json!({"transfer":info,"prefixSha256":prefix}),
@@ -448,10 +475,13 @@ async fn block(
         };
         let mut u=upload.lock().unwrap();
         if token.is_cancelled() { return Err((StatusCode::GONE,"Cancelada")); }
+        if !s.lock().transfers.get(&id).is_some_and(|e| matches!(e.info.phase.as_str(), "ready" | "receiving" | "interrupted")) {
+            return Err((StatusCode::CONFLICT, "Recepción no aceptada o terminada"));
+        }
         if q.offset!=u.offset { return Err((StatusCode::CONFLICT,"Offset distinto; consulta el prefijo antes de reintentar")); }
         if body.len() as u64>size.saturating_sub(u.offset) { return Err(bad("Bloque supera el tamaño aceptado")); }
         if u.file.as_mut().ok_or(bad("Temporal cerrado"))?.write_all(&body).is_err() {
-            drop(u); let mut c=s.lock(); s.cancel_locked(&mut c,&id,"failed");
+            drop(u); let mut c=s.lock(); s.fail_locked(&mut c,&id,"Error de escritura; temporal descartado");
             return Err((StatusCode::INSUFFICIENT_STORAGE,"Error de escritura; temporal descartado"));
         }
         u.hash.update(&body); u.offset+=body.len() as u64;
@@ -459,7 +489,12 @@ async fn block(
         let mut c=s.lock();
         c.last_activity=now();
         if token.is_cancelled() { return Err((StatusCode::GONE,"Cancelada")); }
-        if let Some(t)=c.transfers.get_mut(&id) { t.info.phase="receiving".into(); t.info.progress(offset); }
+        if let Some(t)=c.transfers.get_mut(&id) {
+            if t.info.phase != "verifying" {
+                t.info.phase="receiving".into();
+                t.info.progress(offset);
+            }
+        }
         Ok(Json(serde_json::json!({"offset":offset,"prefixSha256":files::hex(&u.hash.clone().finalize())})))
     }).await.map_err(|_|(StatusCode::INTERNAL_SERVER_ERROR,"Fallo de escritura"))?
 }
@@ -475,7 +510,16 @@ async fn complete(
     Json(input): Json<Hash>,
 ) -> Result<Json<Transfer>, ApiError> {
     let peer = auth(&s, &h, ip, true)?;
-    owned(&s, &id, &peer)?;
+    {
+        let c = s.lock();
+        let info = owned_transfer(&c, &id, &peer)?;
+        if info.direction == "incoming"
+            && info.phase == "completed"
+            && info.sha256.as_ref() == Some(&input.sha256)
+        {
+            return Ok(Json(info.clone()));
+        }
+    }
     let permit =
         s.0.streams
             .lock()
@@ -490,27 +534,26 @@ async fn complete(
             if c.updating {
                 return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));
             }
-            let entry = c
-                .transfers
-                .get(&id)
-                .ok_or((StatusCode::NOT_FOUND, "Transferencia caducada"))?;
-            if entry.info.phase == "completed" && entry.info.sha256.as_ref() == Some(&input.sha256)
+            let info = owned_transfer(&c, &id, &peer)?;
+            if info.direction == "incoming"
+                && info.phase == "completed"
+                && info.sha256.as_ref() == Some(&input.sha256)
             {
-                return Ok(Json(entry.info.clone()));
+                return Ok(Json(info.clone()));
             }
-            if entry.info.phase == "verifying" {
+            if info.phase == "verifying" {
                 return Err((
                     StatusCode::CONFLICT,
                     "Verificación en curso; consulta el estado",
                 ));
             }
-            let cancel = entry.cancel.clone();
             let upload = c
                 .uploads
                 .get(&id)
                 .cloned()
                 .ok_or((StatusCode::CONFLICT, "Recepción no activa"))?;
             let entry = c.transfers.get_mut(&id).unwrap();
+            let cancel = entry.cancel.clone();
             entry.info.phase = "verifying".into();
             entry.info.updated_at = now();
             entry.info.bytes_per_second = 0;
@@ -556,7 +599,11 @@ async fn complete(
         let hash = files::hex(&u.hash.clone().finalize());
         if u.offset != e.info.size || hash != input.sha256 || disk_hash.as_ref() != Some(&hash) {
             drop(u);
-            s.cancel_locked(&mut c, &id, "failed");
+            s.fail_locked(
+                &mut c,
+                &id,
+                "El tamaño o SHA-256 final no coincide; archivo descartado",
+            );
             return Err(bad(
                 "El tamaño o SHA-256 final no coincide; archivo descartado",
             ));
@@ -564,7 +611,7 @@ async fn complete(
         let target = u.target.clone();
         if files::validate_directory(target.parent().ok_or(bad("Destino inválido"))?).is_err() {
             drop(u);
-            s.cancel_locked(&mut c, &id, "failed");
+            s.fail_locked(&mut c, &id, "Destino modificado; recepción descartada");
             return Err(bad("Destino modificado; recepción descartada"));
         }
         let file = u.file.take().ok_or(bad("Archivo ya cerrado"))?;
@@ -572,7 +619,11 @@ async fn complete(
             Ok(_) => {}
             Err(_) => {
                 drop(u);
-                s.cancel_locked(&mut c, &id, "failed");
+                s.fail_locked(
+                    &mut c,
+                    &id,
+                    "No se guardó: destino existente o error de disco",
+                );
                 return Err((
                     StatusCode::CONFLICT,
                     "No se guardó: destino existente o error de disco",
@@ -583,7 +634,6 @@ async fn complete(
         t.info.phase = "completed".into();
         t.info.sha256 = Some(hash);
         t.info.progress(u.offset);
-        let info = t.info.clone();
         c.uploads.remove(&id);
         s.archive(&mut c, &id);
         DirectTransport::log(
@@ -591,7 +641,7 @@ async fn complete(
             "incoming_completed",
             "Archivo original guardado sin sobrescribir; SHA-256 confirmado",
         );
-        Ok(Json(info))
+        Ok(Json(c.transfers[&id].info.clone()))
     })
     .await
     .map_err(|_| {
@@ -608,8 +658,10 @@ async fn cancel(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let peer = auth(&s, &h, ip, true)?;
-    owned(&s, &id, &peer)?;
-    s.cancel(&id).map_err(|_| bad("No se pudo cancelar"))?;
+    let mut c = s.lock();
+    if !terminal(&owned_transfer(&c, &id, &peer)?.phase) {
+        s.cancel_locked(&mut c, &id, "cancelled");
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 #[derive(Deserialize)]
@@ -754,9 +806,12 @@ async fn download(
             let mut c = this.lock();
             c.last_activity = now();
             if let Some(t) = c.transfers.get_mut(&tid) {
-                if !t.cancel.is_cancelled() && !terminal(&t.info.phase) {
+                if !t.cancel.is_cancelled()
+                    && !terminal(&t.info.phase)
+                    && t.info.phase != "awaiting_verification"
+                {
                     t.info.phase = "sending".into();
-                    t.info.progress(offset);
+                    t.info.progress(t.info.done.max(offset));
                 }
             }
         }
@@ -765,7 +820,10 @@ async fn download(
         }
         let mut c = this.lock();
         if let Some(t) = c.transfers.get_mut(&tid) {
-            if !t.cancel.is_cancelled() && !terminal(&t.info.phase) {
+            if !t.cancel.is_cancelled()
+                && !terminal(&t.info.phase)
+                && t.info.phase != "awaiting_verification"
+            {
                 t.info.phase = if failed {
                     "interrupted"
                 } else if end == size {
@@ -775,6 +833,8 @@ async fn download(
                 }
                 .into();
                 t.info.updated_at = now();
+                t.info.bytes_per_second = 0;
+                t.info.eta_seconds = None;
             }
         }
     });
@@ -869,7 +929,16 @@ async fn verify_download(
     Json(input): Json<Hash>,
 ) -> Result<Json<Transfer>, ApiError> {
     let peer = auth(&s, &h, ip, true)?;
-    owned(&s, &id, &peer)?;
+    {
+        let c = s.lock();
+        let info = owned_transfer(&c, &id, &peer)?;
+        if info.direction == "outgoing"
+            && info.phase == "completed"
+            && info.sha256.as_ref() == Some(&input.sha256)
+        {
+            return Ok(Json(info.clone()));
+        }
+    }
     // Receiving Content-Length bytes (especially zero) can beat the blocking
     // stream worker's final state publication. Wait without holding the core
     // lock; never interpret a scheduling race as a bad checksum or manufacture
@@ -903,25 +972,27 @@ async fn verify_download(
     if c.updating {
         return Err((StatusCode::SERVICE_UNAVAILABLE, "Instalación en curso"));
     }
-    let t = c
-        .transfers
-        .get_mut(&id)
-        .ok_or(bad("Transferencia inexistente"))?;
-    if t.info.direction != "outgoing"
-        || t.cancel.is_cancelled()
-        || !matches!(t.info.phase.as_str(), "awaiting_verification" | "completed")
-        || t.info.sha256.as_ref() != Some(&input.sha256)
-    {
+    let info = owned_transfer(&c, &id, &peer)?;
+    if info.direction != "outgoing" || info.sha256.as_ref() != Some(&input.sha256) {
         return Err(bad("SHA-256 no coincide o transferencia cancelada"));
     }
+    if info.phase == "completed" {
+        return Ok(Json(info.clone()));
+    }
+    if info.phase != "awaiting_verification" {
+        return Err((
+            StatusCode::CONFLICT,
+            "Descarga pendiente, interrumpida o cancelada",
+        ));
+    }
+    let t = c.transfers.get_mut(&id).unwrap();
     t.info.phase = "completed".into();
     t.info.progress(t.info.size);
-    let info = t.info.clone();
     s.archive(&mut c, &id);
     DirectTransport::log(
         &mut c,
         "outgoing_verified",
         "El navegador ha confirmado SHA-256 del archivo seleccionado",
     );
-    Ok(Json(info))
+    Ok(Json(c.transfers[&id].info.clone()))
 }

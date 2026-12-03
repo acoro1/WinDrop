@@ -1,4 +1,5 @@
 //! Reviewed scope, consent, UAC, ownership checks and post-mutation policy inspection.
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
@@ -27,9 +28,6 @@ pub struct Status {
     pub local_rules_allowed: String,
     pub plan_id: String,
 }
-fn quote(value: &str) -> String {
-    value.replace('\'', "''")
-}
 fn script(
     executable: &str,
     address: &str,
@@ -39,22 +37,17 @@ fn script(
     interface: &str,
     owned: &[String],
 ) -> String {
-    include_str!("firewall.ps1")
-        .replace("__CALLER_PID__", &std::process::id().to_string())
-        .replace("__EXE__", &quote(executable))
-        .replace("__ADDRESS__", &quote(address))
-        .replace("__PORT__", &port.to_string())
-        .replace("__ACTION__", action)
-        .replace("__SUBNET__", &quote(subnet))
-        .replace("__INTERFACE__", &quote(interface))
-        .replace(
-            "__APPROVED__",
-            &owned
-                .iter()
-                .map(|n| format!("'{}'", quote(n)))
-                .collect::<Vec<_>>()
-                .join(","),
-        )
+    let request = serde_json::json!({
+        "callerPid": std::process::id(),
+        "executable": executable,
+        "address": address,
+        "port": port,
+        "action": action,
+        "subnet": subnet,
+        "interfaceAlias": interface,
+        "approvedNames": owned,
+    });
+    include_str!("firewall.ps1").replacen("__REQUEST__", &STANDARD.encode(request.to_string()), 1)
 }
 pub fn inspect(bound: Option<SocketAddr>) -> Result<Status, String> {
     let executable = std::env::current_exe()
@@ -100,11 +93,14 @@ pub fn mutate(
     if before.plan_id != plan_id {
         return Err("Network scope changed; review again".into());
     }
-    if !remove && before.status == "allowed" {
+    if !remove && matches!(before.status.as_str(), "allowed" | "defaultAllow") {
         return Ok(before);
     }
     if !remove && (before.scope.profile != "Private" || before.scope.port == 0) {
         return Err("Start Direct on a Private network first".into());
+    }
+    if !remove && !matches!(before.status.as_str(), "permissionRequired" | "unknown") {
+        return Err("Review existing firewall policy".into());
     }
     let owned = before
         .owned_rules
@@ -125,7 +121,16 @@ pub fn mutate(
     );
     #[cfg(windows)]
     {
-        let wrapper=format!("$script='{}';$encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script));$p=Start-Process -FilePath '{}' -WindowStyle Hidden -Verb RunAs -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',$encoded) -Wait -PassThru;if($p.ExitCode -ne 0){{throw 'Windows did not apply the reviewed network permission'}}",quote(&code),quote(&super::network::powershell_path().display().to_string()));
+        let wrapper = include_str!("firewall-elevate.ps1")
+            .replace(
+                "__SHELL__",
+                &STANDARD.encode(
+                    super::network::powershell_path()
+                        .to_string_lossy()
+                        .as_bytes(),
+                ),
+            )
+            .replace("__SCRIPT__", &STANDARD.encode(code));
         super::network::powershell(&wrapper)?;
     }
     #[cfg(not(windows))]
@@ -138,7 +143,7 @@ pub fn mutate(
         if !after.owned_rules.is_empty() {
             return Err("Removal not verified".into());
         }
-    } else if after.status != "allowed" {
+    } else if !matches!(after.status.as_str(), "allowed" | "defaultAllow") {
         return Err("Permission is not effective; inspect Windows policy".into());
     }
     Ok(after)
@@ -151,7 +156,8 @@ pub fn uninstall_prompt() -> Result<(), String> {
     #[cfg(windows)]
     {
         let scope = serde_json::to_string_pretty(&status.owned_rules).map_err(|e| e.to_string())?;
-        let prompt=format!("Add-Type -AssemblyName System.Windows.Forms;$answer=[Windows.Forms.MessageBox]::Show('Eliminar solo permisos propios de WinDrop / Remove only WinDrop-owned permissions?`n{}','WinDrop',[Windows.Forms.MessageBoxButtons]::YesNo);if($answer -eq 'Yes'){{'approved'}}",quote(&scope));
+        let scope = STANDARD.encode(scope);
+        let prompt=format!("Add-Type -AssemblyName System.Windows.Forms;$scope=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{}'));$answer=[Windows.Forms.MessageBox]::Show(('Eliminar solo permisos propios de WinDrop / Remove only WinDrop-owned permissions?'+[Environment]::NewLine+$scope),'WinDrop',[Windows.Forms.MessageBoxButtons]::YesNo,[Windows.Forms.MessageBoxIcon]::Question,[Windows.Forms.MessageBoxDefaultButton]::Button2);if($answer -eq 'Yes'){{'approved'}}",scope);
         if super::network::powershell(&prompt)?.trim() == "approved" {
             mutate(None, true, &status.plan_id, true)?;
         }
@@ -168,16 +174,18 @@ mod tests {
     }
     #[test]
     fn literals_cannot_inject_powershell() {
-        let result = script(
-            "C:\\A'B\\windrop.exe",
-            "192.168.1.2",
-            29876,
-            "inspect",
-            "",
-            "",
-            &[],
-        );
-        assert!(result.contains("C:\\A''B\\windrop.exe"));
-        assert!(!result.contains("__EXE__"));
+        let path = "C:\\A'’__REQUEST__\\windrop.exe";
+        let result = script(path, "192.168.1.2", 29876, "inspect", "", "", &[]);
+        let data = result
+            .split("FromBase64String('")
+            .nth(1)
+            .unwrap()
+            .split('\'')
+            .next()
+            .unwrap();
+        let request: serde_json::Value =
+            serde_json::from_slice(&STANDARD.decode(data).unwrap()).unwrap();
+        assert_eq!(request["executable"], path);
+        assert!(!result.contains(path));
     }
 }

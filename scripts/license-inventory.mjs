@@ -31,8 +31,21 @@ for(const name of Object.keys(root.dependencies).sort()){
 }
 await writeFile('docs/DEPENDENCIES.json',JSON.stringify({scope:'Default-feature Windows graph, including build/test tooling; direct shipped npm dependencies',missingLicenseFiles:missing,packages:inventory},null,2)+'\n');
 const grouped=new Map();
+for(const name of ['nsis-3.13','nsisdl-3.13','nsis-tauri-utils-0.5.3']){
+  const body=(await readFile(`docs/licenses/${name}.txt`,'utf8')).replace(/[ \t]+(?=\r?\n)/g,'');
+  texts.push({heading:`${name} / installer runtime license`,body});
+}
 for(const text of texts){const body=text.body.replaceAll('\r\n','\n').trim();if(!grouped.has(body))grouped.set(body,[]);grouped.get(body).push(text.heading);}
-const sourceNotice='Unmodified MPL-covered source for cssparser, cssparser-macros, dtoa-short and selectors is available from https://crates.io/api/v1/crates/NAME/VERSION/download using the exact versions in DEPENDENCIES.json. It remains under MPL-2.0. No MPL-covered source was modified. Owly source: https://github.com/t4t5/owly/tree/6f2e8ea99aed0687558d78a1dd49154ab3a5fa76 (MIT). No Npcap binaries or GPL OWL code are bundled.';
+const mpl=inventory.filter(p=>p.ecosystem==='cargo'&&p.license==='MPL-2.0')
+  .map(p=>`${p.name} ${p.version}: https://crates.io/api/v1/crates/${p.name}/${p.version}/download`);
+const sourceNotice=[
+  'Unmodified MPL-2.0 covered source is available from the exact published packages:',
+  ...mpl,
+  'Owly source (MIT): https://github.com/t4t5/owly/tree/6f2e8ea99aed0687558d78a1dd49154ab3a5fa76',
+  'Unmodified NSIS 3.13 installer engine, LZMA module and standard plugins source: https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/nsis-3.13-src.tar.bz2',
+  'Unmodified nsis-tauri-utils DLL source: https://github.com/tauri-apps/nsis-tauri-utils/tree/nsis_tauri_utils-v0.5.3',
+  'No Npcap binaries or GPL OWL code are bundled.',
+].join('\n');
 await writeFile('THIRD_PARTY_LICENSES.txt','WinDrop dependency license texts. Identical texts are grouped; all copyright notices are retained.\n'+sourceNotice+'\n\n'+[...grouped].map(([body,headings])=>'===== '+headings.join('\n')+' =====\n'+body).join('\n\n'));
 console.log(JSON.stringify({packages:inventory.length,licenseTexts:texts.length,missing}));
 if(missing.length)process.exitCode=1;

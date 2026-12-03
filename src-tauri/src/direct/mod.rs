@@ -4,9 +4,11 @@ pub use crate::transport::Transfer;
 mod bundle;
 pub mod firewall;
 mod http;
+pub(crate) mod managed_tls;
 pub mod network;
 #[cfg(test)]
 mod tests;
+mod tls;
 use crate::{
     files,
     transport::{Capabilities, TransferTransport},
@@ -117,6 +119,7 @@ pub struct Snapshot {
     pub qr_svg: Option<String>,
     pub pairing_expires_at: u64,
     pub secure: bool,
+    pub managed_tls: bool,
     pub settings: Settings,
     pub devices: Vec<Device>,
     pub files: Vec<SharedFile>,
@@ -137,6 +140,8 @@ pub(super) struct Core {
     pub subnet: (Ipv4Addr, Ipv4Addr),
     pub pair_token: String,
     pub pairing_expires_at: u64,
+    tls_not_after: Option<u64>,
+    tls_dns_ready: bool,
     pub last_activity: u64,
     pub devices: BTreeMap<String, Device>,
     pub sources: BTreeMap<String, Source>,
@@ -147,6 +152,11 @@ pub(super) struct Core {
     pub logs: Vec<Log>,
     pub attempts: BTreeMap<String, (u64, u32)>,
     pub updating: bool,
+}
+impl Core {
+    fn tls_invitation_valid(&self, deadline: u64) -> bool {
+        self.tls_dns_ready && self.tls_not_after.is_none_or(|expires| expires > deadline)
+    }
 }
 pub(super) struct Inner {
     pub core: Mutex<Core>,
@@ -162,6 +172,14 @@ pub struct DirectTransport(pub(super) Arc<Inner>);
 pub use network::Interface;
 pub fn interfaces() -> Result<Vec<Interface>, String> {
     network::interfaces()
+}
+
+fn local_address_available((ip, mask): (Ipv4Addr, Ipv4Addr)) -> bool {
+    if_addrs::get_if_addrs().is_ok_and(|interfaces| {
+        interfaces
+            .iter()
+            .any(|i| matches!(&i.addr, if_addrs::IfAddr::V4(v) if v.ip == ip && v.netmask == mask))
+    })
 }
 
 impl DirectTransport {
@@ -198,6 +216,8 @@ impl DirectTransport {
                 subnet: (Ipv4Addr::LOCALHOST, Ipv4Addr::new(255, 0, 0, 0)),
                 pair_token: String::new(),
                 pairing_expires_at: 0,
+                tls_not_after: None,
+                tls_dns_ready: true,
                 last_activity: now(),
                 devices: BTreeMap::new(),
                 sources: BTreeMap::new(),
@@ -313,8 +333,11 @@ impl DirectTransport {
     pub fn snapshot(&self) -> Result<Snapshot, String> {
         let c = self.lock();
         let listening = c.running && self.0.handle.lock().unwrap().is_some();
-        let url = (listening && c.pairing_expires_at > now() && !c.pair_token.is_empty())
-            .then(|| format!("{}/#{}", c.origin, c.pair_token));
+        let url = (listening
+            && c.pairing_expires_at > now()
+            && !c.pair_token.is_empty()
+            && c.tls_invitation_valid(c.pairing_expires_at))
+        .then(|| format!("{}/#{}", c.origin, c.pair_token));
         let qr_svg = url
             .as_ref()
             .and_then(|url| qrcode::QrCode::new(url.as_bytes()).ok())
@@ -332,6 +355,7 @@ impl DirectTransport {
             remote_requests_received: c.remote_requests_received,
             last_remote_address: c.last_remote_address.clone(),
             secure: listening && c.origin.starts_with("https:"),
+            managed_tls: managed_tls::enrolled(&self.0.data_dir),
             url,
             qr_svg,
             pairing_expires_at: c.pairing_expires_at,
@@ -348,6 +372,11 @@ impl DirectTransport {
     pub fn rotate(&self) -> Result<(), String> {
         let token = files::random_id()?;
         let mut c = self.lock();
+        if !c.tls_invitation_valid(now() + PAIR_TTL) {
+            return Err(
+                "HTTPS aún no cumple los requisitos de DNS o vigencia para un QR nuevo".into(),
+            );
+        }
         c.pair_token = token;
         c.pairing_expires_at = now() + PAIR_TTL;
         Self::log(&mut c, "qr_rotated", "Invitación temporal renovada");
@@ -487,6 +516,33 @@ impl DirectTransport {
         port: u16,
         allow_plaintext: bool,
     ) -> Result<Snapshot, String> {
+        self.start_inner(address, port, allow_plaintext, None).await
+    }
+
+    #[cfg(feature = "integration-harness")]
+    pub async fn start_fixture_tls(
+        &self,
+        cert: &[u8],
+        key: &[u8],
+        root: &[u8],
+    ) -> Result<Snapshot, String> {
+        use rustls::pki_types::{pem::PemObject, CertificateDer, UnixTime};
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_slice(root).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        let identity = tls::configure(cert, key, "127.0.0.1", roots, UnixTime::now())?;
+        self.start_inner("127.0.0.1".into(), 0, false, Some(identity))
+            .await
+    }
+
+    async fn start_inner(
+        &self,
+        address: String,
+        port: u16,
+        allow_plaintext: bool,
+        fixture: Option<tls::Identity>,
+    ) -> Result<Snapshot, String> {
         let ip: Ipv4Addr = address
             .parse()
             .map_err(|_| "Selecciona una interfaz IPv4 local")?;
@@ -515,7 +571,11 @@ impl DirectTransport {
             if self.0.handle.lock().unwrap().is_some() {
                 return Err("El servidor anterior todavía se está cerrando".into());
             }
-            if c.settings.tls_cert.is_none() && !allow_plaintext {
+            if c.settings.tls_cert.is_none()
+                && fixture.is_none()
+                && !managed_tls::enrolled(&self.0.data_dir)
+                && !allow_plaintext
+            {
                 return Err(
                     "Confirma HTTP sin cifrado en una red de confianza o configura HTTPS".into(),
                 );
@@ -525,7 +585,7 @@ impl DirectTransport {
             c.settings.clone()
         };
         let result = self
-            .start_server(ip, subnet, port, settings, stop.clone())
+            .start_server(subnet, port, settings, stop.clone(), fixture)
             .await;
         if let Err(e) = result {
             // A cancelled start may finish after a newer start has begun.
@@ -540,61 +600,61 @@ impl DirectTransport {
     }
     async fn start_server(
         &self,
-        ip: Ipv4Addr,
         subnet: (Ipv4Addr, Ipv4Addr),
         port: u16,
         settings: Settings,
         stop: CancellationToken,
+        fixture: Option<tls::Identity>,
     ) -> Result<(), String> {
+        let ip = subnet.0;
         std::fs::create_dir_all(&settings.destination).map_err(|e| e.to_string())?;
         files::validate_directory(&settings.destination).map_err(|e| e.to_string())?;
-        let listener = std::net::TcpListener::bind(SocketAddr::from((ip, port)))
-            .map_err(|e| format!("No se puede abrir el puerto local: {e}"))?;
-        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        let bound = listener.local_addr().map_err(|e| e.to_string())?;
-        let tls = if let (Some(cert), Some(key)) = (&settings.tls_cert, &settings.tls_key) {
-            let _ = rustls::crypto::ring::default_provider().install_default();
-            Some(
-                axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key)
-                    .await
-                    .map_err(|e| format!("Certificado/clave HTTPS inválidos: {e}"))?,
-            )
+        let managed = managed_tls::enrolled(&self.0.data_dir)
+            .then(|| managed_tls::Managed::open(&self.0.data_dir))
+            .transpose()?;
+        let host = if let Some(managed) = &managed {
+            managed.hostname().to_owned()
+        } else if settings.tls_cert.is_some() && !settings.hostname.is_empty() {
+            settings.hostname.to_ascii_lowercase()
         } else {
-            None
-        };
-        if tls.is_some() && !settings.hostname.is_empty() {
-            let resolved = tokio::time::timeout(
-                Duration::from_secs(5),
-                tokio::net::lookup_host((settings.hostname.as_str(), bound.port())),
-            )
-            .await
-            .map_err(|_| "Tiempo de resolución del nombre TLS agotado")?
-            .map_err(|e| format!("El nombre TLS no se resuelve: {e}"))?
-            .collect::<Vec<_>>();
-            if resolved.is_empty()
-                || resolved
-                    .iter()
-                    .any(|addr| addr.ip() != std::net::IpAddr::V4(ip))
-            {
-                return Err("El nombre TLS debe resolver únicamente a la IPv4 seleccionada; revisa DNS/IPv6 o usa la IP con un certificado válido para ella".into());
-            }
-        }
-        // A saved TLS hostname must never override the selected IPv4 in HTTP mode.
-        let host = if tls.is_none() || settings.hostname.is_empty() {
             ip.to_string()
-        } else {
-            settings.hostname.clone()
+        };
+        let prepare = async {
+            let identity = if let Some(managed) = &managed {
+                Some(managed.initial(ip).await?)
+            } else if let Some(fixture) = fixture {
+                Some(fixture)
+            } else if let (Some(cert), Some(key)) = (&settings.tls_cert, &settings.tls_key) {
+                Some(tls::load(cert, key, &host).await?)
+            } else {
+                None
+            };
+            if let Some(identity) = &identity {
+                if identity.not_after <= now() + PAIR_TTL {
+                    return Err("El certificado TLS caduca antes que la invitación".into());
+                }
+                tls::resolves_to(&host, ip).await?;
+            }
+            Ok::<_, String>(identity)
+        };
+        let identity = tokio::select! {
+            _ = stop.cancelled() => return Err("Inicio de Direct cancelado".into()),
+            result = prepare => result?,
         };
         let pair_token = files::random_id()?;
         let handle = axum_server::Handle::new();
-        {
+        let listener = {
             let mut c = self.lock();
             if stop.is_cancelled() {
                 return Err("Inicio de Direct cancelado".into());
             }
+            let listener = std::net::TcpListener::bind(SocketAddr::from((ip, port)))
+                .map_err(|e| format!("No se puede abrir el puerto local: {e}"))?;
+            listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+            let bound = listener.local_addr().map_err(|e| e.to_string())?;
             c.origin = format!(
                 "{}://{}:{}",
-                if tls.is_some() { "https" } else { "http" },
+                if identity.is_some() { "https" } else { "http" },
                 host,
                 bound.port()
             );
@@ -605,6 +665,8 @@ impl DirectTransport {
             c.last_remote_address = None;
             c.pair_token = pair_token;
             c.pairing_expires_at = now() + PAIR_TTL;
+            c.tls_not_after = identity.as_ref().map(|cert| cert.not_after);
+            c.tls_dns_ready = true;
             *self.0.handle.lock().unwrap() = Some(handle.clone());
             c.last_activity = now();
             Self::log(
@@ -612,13 +674,76 @@ impl DirectTransport {
                 "server_started",
                 "Servidor limitado a la interfaz local elegida",
             );
-        }
+            listener
+        };
         let service =
             http::router(self.clone()).into_make_service_with_connect_info::<SocketAddr>();
         let this = self.clone();
         let server_stop = stop.clone();
+        let tls_config = identity.map(|cert| cert.config);
+        if let Some(config) = &tls_config {
+            let state = self.clone();
+            let config = config.clone();
+            let monitor_stop = stop.clone();
+            let dns_host = host.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = monitor_stop.cancelled() => break,
+                        _ = tokio::time::sleep(Duration::from_secs(20)) => {}
+                    }
+                    let ready = local_address_available(subnet)
+                        && tls::resolves_to(&dns_host, ip).await.is_ok();
+                    let mut core = state.lock();
+                    if monitor_stop.is_cancelled() {
+                        break;
+                    }
+                    if core.tls_dns_ready != ready {
+                        core.tls_dns_ready = ready;
+                        core.pair_token.clear();
+                        core.pairing_expires_at = 0;
+                    }
+                }
+            });
+            if let Some(managed) = managed {
+                let state = self.clone();
+                let renewal_stop = stop.clone();
+                tokio::spawn(async move {
+                    let mut delay = Duration::from_secs(15);
+                    loop {
+                        tokio::select! {
+                            _ = renewal_stop.cancelled() => break,
+                            _ = tokio::time::sleep(delay) => {}
+                        }
+                        delay = Duration::from_secs(300);
+                        if !local_address_available(subnet) {
+                            continue;
+                        }
+                        let update_address = !state.lock().tls_dns_ready;
+                        let refresh = tokio::select! {
+                            _ = renewal_stop.cancelled() => break,
+                            result = managed.refresh(ip, update_address) => result,
+                        };
+                        let mut core = state.lock();
+                        if renewal_stop.is_cancelled() {
+                            break;
+                        }
+                        match refresh {
+                            Ok(Some(cert))
+                                if core.tls_not_after.is_none_or(|old| cert.not_after > old) =>
+                            {
+                                config.reload_from_config(cert.config.get_inner());
+                                core.tls_not_after = Some(cert.not_after);
+                            }
+                            Err(error) => Self::log(&mut core, "tls_renewal", &error),
+                            _ => (),
+                        }
+                    }
+                });
+            }
+        }
         tokio::spawn(async move {
-            let result = match tls {
+            let result = match tls_config {
                 Some(tls) => {
                     axum_server::from_tcp_rustls(listener, tls)
                         .handle(handle.clone())
@@ -665,6 +790,8 @@ impl DirectTransport {
         c.running = false;
         c.pair_token.clear();
         c.pairing_expires_at = 0;
+        c.tls_not_after = None;
+        c.tls_dns_ready = true;
         let ids: Vec<_> = c
             .transfers
             .iter()
@@ -718,6 +845,15 @@ impl DirectTransport {
         }
         c.uploads.remove(id);
         self.archive(c, id);
+    }
+    pub(super) fn fail_locked(&self, c: &mut Core, id: &str, error: &str) {
+        if let Some(t) = c.transfers.get_mut(id) {
+            if terminal(&t.info.phase) {
+                return;
+            }
+            t.info.error = Some(error.into());
+        }
+        self.cancel_locked(c, id, "failed");
     }
     pub fn expire(&self) {
         let peers: Vec<_> = self
@@ -858,29 +994,38 @@ impl TransferTransport for DirectTransport {
             self.cancel_locked(&mut c, id, "rejected");
             return Ok(());
         }
-        files::validate_directory(&c.settings.destination).map_err(|e| e.to_string())?;
         let target = c.settings.destination.join(&e.info.name);
-        if target.exists() {
-            return Err("Ya existe un archivo con ese nombre; no se sobrescribirá".into());
-        }
-        let free = fs2::available_space(&c.settings.destination).map_err(|e| e.to_string())?;
-        let reserved: u64 = c
-            .transfers
-            .values()
-            .filter(|e| {
-                e.info.direction == "incoming"
-                    && matches!(e.info.phase.as_str(), "ready" | "receiving" | "interrupted")
-            })
-            .map(|e| e.info.size.saturating_sub(e.info.done))
-            .sum();
-        if e.info.size
-            > free
-                .saturating_sub(reserved)
-                .saturating_sub(128 * 1024 * 1024)
-        {
-            return Err("Espacio libre insuficiente para reservar esta recepción".into());
-        }
-        let file = NamedTempFile::new_in(&c.settings.destination).map_err(|e| e.to_string())?;
+        let reserve = || -> Result<NamedTempFile, String> {
+            files::validate_directory(&c.settings.destination).map_err(|e| e.to_string())?;
+            if target.exists() {
+                return Err("Ya existe un archivo con ese nombre; no se sobrescribirá".into());
+            }
+            let free = fs2::available_space(&c.settings.destination).map_err(|e| e.to_string())?;
+            let reserved: u64 = c
+                .transfers
+                .values()
+                .filter(|e| {
+                    e.info.direction == "incoming"
+                        && matches!(e.info.phase.as_str(), "ready" | "receiving" | "interrupted")
+                })
+                .map(|e| e.info.size.saturating_sub(e.info.done))
+                .sum();
+            if e.info.size
+                > free
+                    .saturating_sub(reserved)
+                    .saturating_sub(128 * 1024 * 1024)
+            {
+                return Err("Espacio libre insuficiente para reservar esta recepción".into());
+            }
+            NamedTempFile::new_in(&c.settings.destination).map_err(|e| e.to_string())
+        };
+        let file = match reserve() {
+            Ok(file) => file,
+            Err(error) => {
+                self.fail_locked(&mut c, id, &error);
+                return Err(error);
+            }
+        };
         let receipt = Receipt {
             peer_name: c
                 .devices

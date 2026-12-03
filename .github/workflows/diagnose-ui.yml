@@ -12,9 +12,6 @@ permissions:
 jobs:
   startup:
     if: github.ref == 'refs/heads/master'
-    # GitHub requires push-level access to read unpublished draft releases.
-    permissions:
-      contents: write
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 10
     steps:
@@ -24,7 +21,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - name: Download the private evaluation draft without distribution keys
+      - name: Download the published evaluation installer
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -32,13 +29,3 @@ jobs:
       - name: Exercise the actual evaluation installer
         shell: pwsh
         run: powershell -NoProfile -File scripts/installer-smoke.ps1
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: packaged-startup-diagnostics
-          retention-days: 7
-          if-no-files-found: ignore
-          path: |
-            artifacts/installed-app.stderr.log
-            artifacts/installed-startup-diagnostics.json
-            artifacts/installation-validation.json

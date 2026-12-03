@@ -398,6 +398,79 @@ impl Drop for Fixture {
     }
 }
 
+#[tokio::test]
+async fn terminal_receipt_remains_available_after_session_cache_pruning() {
+    let f = Fixture::new().await;
+    let (_, cookie) = f.approved().await;
+    let id = f.offer(&cookie, "pruned-empty.wav", 0).await;
+    f.s.receive(&id, true).unwrap();
+    let digest = files::digest(b"");
+    let result = f.complete(&cookie, &id, &digest).await;
+    assert_eq!(result.status(), StatusCode::OK);
+
+    // Fill the live cache with old terminal metadata. The receipt under test
+    // was written and archived by the real upload route.
+    {
+        let mut c = f.s.lock();
+        let completed = c.transfers[&id].info.clone();
+        for n in 0..128 {
+            let fake_id = format!("old-{n}");
+            c.transfers.insert(
+                fake_id.clone(),
+                Entry {
+                    info: Transfer {
+                        id: fake_id,
+                        ..completed.clone()
+                    },
+                    cancel: CancellationToken::new(),
+                    file_id: None,
+                    bundle: vec![],
+                },
+            );
+        }
+    }
+    f.s.expire();
+    assert!(!f.s.lock().transfers.contains_key(&id));
+
+    let status = |path: String, cookie: String| {
+        f.client
+            .get(format!("{}{path}", f.url))
+            .header("cookie", cookie)
+            .header("x-windrop", "1")
+            .send()
+    };
+    let state: serde_json::Value = status("/api/state".into(), cookie.clone())
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let transfers = state["transfers"].as_array().unwrap();
+    assert_eq!(transfers.len(), 1);
+    assert_eq!(transfers[0]["id"], id);
+    let path = format!("/api/uploads/{id}");
+    let receipt: serde_json::Value = status(path.clone(), cookie.clone())
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(receipt["transfer"]["phase"], "completed");
+    let retried: Transfer = f
+        .complete(&cookie, &id, &digest)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(retried.sha256.as_deref(), Some(digest.as_str()));
+
+    let (_, other_cookie) = f.approved().await;
+    assert_eq!(
+        status(path, other_cookie).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn destination_configuration_failure_does_not_change_memory_or_persisted_settings() {
     let f = Fixture::new().await;
@@ -487,7 +560,12 @@ async fn destination_change_pins_active_uploads_preserves_sessions_and_persists_
     assert_eq!(std::fs::read(next.join("original.wav")).unwrap(), bytes);
     let collision = f.offer(&cookie, "original.wav", 1).await;
     assert!(f.s.receive(&collision, true).is_err());
-    f.s.receive(&collision, false).unwrap();
+    let collision_result = f.s.lock().transfers[&collision].info.clone();
+    assert_eq!(collision_result.phase, "failed");
+    assert!(collision_result
+        .error
+        .unwrap()
+        .contains("no se sobrescribirá"));
     assert!(f.s.folder(Some(&collision)).is_err());
     let restored = DirectTransport::new(f.dir.path().join("data"), f.dir.path().join("fallback"));
     assert_eq!(
@@ -1131,15 +1209,74 @@ async fn https_works_with_explicit_trust_and_rejects_untrusted_certificate() {
         .await
         .err()
         .unwrap()
-        .contains("IPv4 seleccionada"));
+        .contains("Certificado HTTPS no verificable"));
     assert!(!s.snapshot().unwrap().running);
     settings.hostname.clear();
     s.configure(settings).unwrap();
-    s.start("127.0.0.1".into(), 0, false).await.unwrap();
-    let url = s.lock().origin.clone();
-    assert!(
-        s.probe().await.is_err(),
-        "Self probe must never trust a self-signed certificate implicitly"
+    assert!(s.start("127.0.0.1".into(), 0, false).await.is_err());
+    let snapshot = s.snapshot().unwrap();
+    assert!(!snapshot.running);
+    assert!(snapshot.url.is_none());
+    assert!(snapshot.qr_svg.is_none());
+}
+
+#[tokio::test]
+async fn https_serves_with_a_valid_chain_and_rejects_bad_identity_or_key() {
+    use rustls::{
+        pki_types::{pem::PemObject, CertificateDer, UnixTime},
+        RootCertStore,
+    };
+    let mut ca_params = rcgen::CertificateParams::default();
+    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let ca_key = rcgen::KeyPair::generate().unwrap();
+    let ca = ca_params.self_signed(&ca_key).unwrap();
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = rcgen::CertificateParams::new(vec!["127.0.0.1".into()])
+        .unwrap()
+        .signed_by(&key, &ca, &ca_key)
+        .unwrap();
+    let pem = cert.pem();
+    let key = key.serialize_pem();
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_slice(ca.pem().as_bytes()).unwrap())
+        .unwrap();
+    let configure = |host, key: &str, time| {
+        super::tls::configure(pem.as_bytes(), key.as_bytes(), host, roots.clone(), time)
+    };
+    let now = UnixTime::now();
+    assert!(configure("127.0.0.2", &key, now).is_err());
+    assert!(configure("127.0.0.1", &ca_key.serialize_pem(), now).is_err());
+    assert!(configure(
+        "127.0.0.1",
+        &key,
+        UnixTime::since_unix_epoch(Duration::from_secs(90_000_000_000))
+    )
+    .is_err());
+    let tls = configure("127.0.0.1", &key, now).unwrap().config;
+    let mut der = cert.der().to_vec();
+    let last = der.len() - 1;
+    der[last] ^= 1;
+    let malformed = format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, der)
+    );
+    assert!(super::tls::configure(
+        malformed.as_bytes(),
+        key.as_bytes(),
+        "127.0.0.1",
+        roots,
+        now
+    )
+    .is_err());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(
+        axum_server::from_tcp_rustls(listener, tls).serve(
+            axum::Router::new()
+                .route("/", axum::routing::get(|| async { "WinDrop Direct" }))
+                .into_make_service(),
+        ),
     );
     assert!(Client::builder()
         .no_proxy()
@@ -1151,13 +1288,34 @@ async fn https_works_with_explicit_trust_and_rejects_untrusted_certificate() {
         .is_err());
     let trusted = Client::builder()
         .no_proxy()
-        .add_root_certificate(reqwest::Certificate::from_pem(cert.cert.pem().as_bytes()).unwrap())
+        .add_root_certificate(reqwest::Certificate::from_pem(ca.pem().as_bytes()).unwrap())
         .build()
         .unwrap();
     let r = trusted.get(url).send().await.unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     assert!(r.text().await.unwrap().contains("WinDrop Direct"));
-    s.stop();
+    server.abort();
+}
+
+#[tokio::test]
+async fn https_hides_qr_when_dns_or_certificate_expires() {
+    let f = Fixture::new().await;
+    let a = Ipv4Addr::LOCALHOST;
+    assert!(super::tls::resolves_to("127.0.0.1", a).await.is_ok());
+    assert!(super::tls::resolves_to("127.0.0.2", a).await.is_err());
+    f.s.lock().tls_dns_ready = false;
+    assert!(f.s.snapshot().unwrap().url.is_none());
+    assert!(f.s.rotate().is_err());
+    {
+        let mut c = f.s.lock();
+        c.tls_dns_ready = true;
+        c.tls_not_after = Some(now());
+    }
+    assert!(f.s.snapshot().unwrap().url.is_none());
+    assert!(f.s.rotate().is_err());
+    f.s.lock().tls_not_after = Some(now() + 2 * PAIR_TTL);
+    f.s.rotate().unwrap();
+    assert!(f.s.snapshot().unwrap().qr_svg.is_some());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

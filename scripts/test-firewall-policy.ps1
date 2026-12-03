@@ -25,4 +25,24 @@ Assert (!(LocalUserApplies 'O:LSD:(A;;CC;;;S-1-5-21-0-0-0-4242)' $sid)) 'Another
 Assert (CallerMatches $PID (Get-Process -Id $PID).Path) 'Live caller identity'
 Assert (!(CallerMatches 999999999 $exe)) 'Closed requester cannot change permissions later'
 Assert (!(CallerMatches $PID $exe)) 'PID alone does not authorize another executable'
-Write-Output 'Firewall policy: 14 read-only scope, ownership, caller-lifecycle, port and per-user regressions passed.'
+
+# Run the generated loader without RunAs. No policy mutation is performed.
+$template=Get-Content -Raw (Join-Path $PSScriptRoot '../src-tauri/src/direct/firewall-elevate.ps1')
+$exe=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+$sample="'approved test request'`n#"+('x'*16000)
+$shellData=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($exe))
+$scriptData=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($sample))
+$wrapper=[ScriptBlock]::Create($template.Replace('__SHELL__',$shellData).Replace('__SCRIPT__',$scriptData))
+& {
+    function Start-Process {
+        param($FilePath,$WindowStyle,$Verb,$ArgumentList,[switch]$Wait,[switch]$PassThru)
+        Assert ($Verb -eq 'RunAs' -and $Wait -and $PassThru) 'Expected explicit UAC path'
+        Assert ($ArgumentList[-1].Length -lt 8000) 'Encoded loader should fit the elevation command line'
+        $result=& $FilePath @ArgumentList
+        $exitCode=$LASTEXITCODE
+        Assert ($result -eq 'approved test request') 'Child process must execute the original request'
+        [pscustomobject]@{ExitCode=$exitCode}
+    }
+    & $wrapper
+}
+Write-Output 'Read-only firewall policy, caller lifecycle and elevation loader checks passed.'

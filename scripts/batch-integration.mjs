@@ -6,9 +6,11 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {request as httpRequest} from 'node:http';
+import {request as httpsRequest} from 'node:https';
 import assert from 'node:assert/strict';
 const hash=b=>createHash('sha256').update(b).digest('hex');
-const server=spawn(resolve(process.env.WINDROP_TEST_SERVER||'src-tauri/target/debug/windrop-direct-test-server.exe'),[],{stdio:['pipe','pipe','inherit'],windowsHide:true});
+const tlsDirectory=process.env.WINDROP_TEST_TLS_DIRECTORY;
+const server=spawn(resolve(process.env.WINDROP_TEST_SERVER||'src-tauri/target/debug/windrop-direct-test-server.exe'),tlsDirectory?[resolve(tlsDirectory)]:[],{stdio:['pipe','pipe','inherit'],windowsHide:true});
 const lines=createInterface({input:server.stdout});const reader=lines[Symbol.asyncIterator]();
 async function next(){const r=await reader.next();assert(!r.done,'Server exited unexpectedly');return JSON.parse(r.value);}
 let chain=Promise.resolve();
@@ -17,8 +19,33 @@ const evidence={fixture:'Independent Rust child process; Node HTTP client',profi
 const folder=await mkdtemp(join(tmpdir(),'windrop-batches-'));
 try{
   const state=await next();const url=new URL(state.url),base=url.origin;
+  const rawRequest=tlsDirectory?httpsRequest:httpRequest;
+  if(tlsDirectory){
+    assert.equal(url.protocol,'https:');assert(state.secure&&state.qrSvg);
+    await assert.rejects(fetch(base.replace('https:','http:')+'/api/state'));
+    const tls=await new Promise((resolve,reject)=>{
+      const request=httpsRequest(base+'/client.js',{servername:'localhost'},res=>{
+        resolve({encrypted:res.socket.encrypted,verified:res.socket.authorized,protocol:res.socket.getProtocol(),resource:res.statusCode});
+        res.resume();
+      });request.on('error',reject);request.end();
+    });
+    assert(tls.encrypted&&tls.verified&&tls.resource===200);evidence.tls=tls;
+    await assert.rejects(new Promise((resolve,reject)=>{
+      const request=httpsRequest(base+'/client.js',{servername:'wrong-name.invalid'},resolve);
+      request.on('error',reject);request.end();
+    }),{code:'ERR_TLS_CERT_ALTNAME_INVALID'});
+    evidence.wrongHostnameRejected=true;
+  }
   const pair=await fetch(base+'/api/pair',{method:'POST',headers:{'X-WinDrop':'1','Content-Type':'application/json'},body:JSON.stringify({token:url.hash.slice(1),name:'Node isolated integration'})});assert.equal(pair.status,200);
-  const cookie=pair.headers.get('set-cookie').split(';')[0],peer=await pair.json();await command('pair',{id:peer.id});
+  const sessionHeader=pair.headers.get('set-cookie');
+  if(tlsDirectory){
+    assert.match(sessionHeader,/; Secure/i);
+    const replay=await fetch(base+'/api/pair',{method:'POST',headers:{'X-WinDrop':'1','Content-Type':'application/json'},
+      body:JSON.stringify({token:url.hash.slice(1),name:'TLS invitation replay'})});
+    assert.equal(replay.status,401);await replay.arrayBuffer();
+    evidence.usedInvitationRejected=true;
+  }
+  const cookie=sessionHeader.split(';')[0],peer=await pair.json();await command('pair',{id:peer.id});
   async function api(path,method='GET',body){
     for(let retry=0;;retry++){
       const r=await fetch(base+path,{method,headers:{Cookie:cookie,'X-WinDrop':'1',...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
@@ -27,7 +54,7 @@ try{
     }
   }
   async function pool(items,fn){let cursor=0;await Promise.all([0,1].map(async()=>{for(;;){const i=cursor++;if(i>=items.length)return;await fn(items[i],i);}}));}
-  for(const count of [2,5,10,20]){
+  for(const count of [1,2,5,6,10,20]){
     const paths=[], originals=[];
     for(let i=0;i<count;i++){const data=Buffer.alloc(i===0?0:65536+i,i);const path=join(folder,'batch-'+count+'-'+i+'.'+(['wav','mp3','flac','mp4','jpg','pdf','unknown'][i%7]));await writeFile(path,data);paths.push(path);originals.push(data);}
     await command('share',{paths});
@@ -39,7 +66,7 @@ try{
     evidence.batches.push({count,outgoing:count,incoming:count,concurrency:2,sha256:true,emptyFile:true});
   }
   // node:http lets the fixture set Host explicitly; fetch may normalize it.
-  const hostile=await new Promise((resolve,reject)=>{const req=httpRequest(base+'/api/state',{headers:{Host:'evil.example',Cookie:cookie}},r=>{r.resume();r.on('end',()=>resolve(r.statusCode));});req.on('error',reject);req.end();});assert.equal(hostile,403);evidence.security.push({name:'malicious-host',status:hostile});evidence.passed++;
+  const hostile=await new Promise((resolve,reject)=>{const req=rawRequest(base+'/api/state',{...(tlsDirectory?{servername:'localhost'}:{}),headers:{Host:'evil.example',Cookie:cookie}},r=>{r.resume();r.on('end',()=>resolve(r.statusCode));});req.on('error',reject);req.end();});assert.equal(hostile,403);evidence.security.push({name:'malicious-host',status:hostile});evidence.passed++;
   for(const [name,headers,expected] of [['unauthorized',{},401],['cross-origin',{Cookie:cookie,Origin:'https://evil.example'},403],['forged-session',{Cookie:'wd_session='+'0'.repeat(64)},401]]){const r=await fetch(base+'/api/state',{headers});assert.equal(r.status,expected);evidence.security.push({name,status:r.status});evidence.passed++;}
   const active=await api('/api/uploads','POST',{name:'cancel.bin',size:100});await command('receive',{id:active.id});await api('/api/uploads/'+active.id,'DELETE');assert.equal((await api('/api/uploads/'+active.id)).transfer.phase,'cancelled');evidence.passed++;
   // Cancel a partially written member while two other real uploads continue.
@@ -67,6 +94,16 @@ try{
   const duplicate=await api('/api/uploads','POST',{name:'survivor.wav',size:0});
   await assert.rejects(()=>command('receive',{id:duplicate.id}));await api('/api/uploads/'+duplicate.id,'DELETE');
   assert.deepEqual(await readFile(join(state.settings.destination,'survivor.wav')),bytes);
+  assert.equal((await api('/api/uploads/'+duplicate.id)).transfer.phase,'failed');
+  const corrupt=await api('/api/uploads','POST',{name:'bad-final.wav',size:part.length});
+  await command('receive',{id:corrupt.id});
+  await block(corrupt,0,part);
+  await assert.rejects(()=>api('/api/uploads/'+corrupt.id+'/complete','POST',{sha256:hash(bytes)}),/SHA-256/);
+  const failure=(await api('/api/uploads/'+corrupt.id)).transfer;
+  assert.equal(failure.phase,'failed');
+  assert.match(failure.error,/SHA-256/);
+  assert(!(await readdir(state.settings.destination)).includes(corrupt.name));
+  evidence.finalHashMismatch=true;evidence.passed++;
   assert((await readdir(state.settings.destination)).every(name=>!name.startsWith('.tmp')),'No upload temporary may remain');
   evidence.concurrentCancellation={cancelled:1,unaffected:2,partialUpload:true,duplicateBlockRejected:true,prefixResume:true,noClobber:true,temporaryCleanup:true};evidence.passed+=8;
   // Hold one actual download unread to retain backpressure while its sibling streams.
@@ -85,9 +122,49 @@ try{
   const final=(await api('/api/state')).transfers;
   assert.equal(final.find(t=>t.id===abandoned.id).phase,'cancelled');assert.equal(final.find(t=>t.id===survivor.id).phase,'completed');
   evidence.outgoingCancellation={cancelled:1,unaffected:1,bytes:total,sha256:true};evidence.passed+=3;
+  if(tlsDirectory&&process.env.WINDROP_TEST_TLS_LARGE==='1'){
+    const size=2**31+17,path=join(folder,'tls-large.bin');
+    const disk=await open(path,'w');await disk.truncate(size);await disk.close();
+    await command('share',{paths:[path]});
+    const source=(await api('/api/state')).files[0];
+    const download=await api('/api/downloads','POST',{fileId:source.id});
+    const stream=await fetch(base+'/download/'+download.id,{headers:{Cookie:cookie}});
+    const received=createHash('sha256');let count=0;
+    for await(const data of stream.body){received.update(data);count+=data.length;}
+    assert.equal(count,size);
+    const checksum=received.digest('hex');assert.equal(checksum,source.sha256);
+    await api('/api/downloads/'+download.id+'/verify','POST',{sha256:checksum});
+
+    const target=await api('/api/uploads','POST',{name:'tls-large-received.bin',size});
+    await command('receive',{id:target.id});
+    const chunk=Buffer.alloc(1024*1024);
+    await block(target,0,chunk);
+    const interrupted=base+'/api/uploads/'+target.id+'/block?offset='+chunk.length;
+    await new Promise(resolve=>{
+      const req=httpsRequest(interrupted,{method:'PUT',headers:{Cookie:cookie,'X-WinDrop':'1','X-Block-Sha256':hash(chunk),'Content-Length':chunk.length}});
+      req.once('error',resolve);
+      req.once('socket',socket=>{
+        const abort=()=>req.write(chunk.subarray(0,512),()=>req.destroy());
+        if(socket.connecting)socket.once('secureConnect',abort);else abort();
+      });
+    });
+    const resumed=await api('/api/uploads/'+target.id);
+    assert.equal(resumed.transfer.done,chunk.length);assert.equal(resumed.prefixSha256,hash(chunk));
+    for(let offset=chunk.length;offset<size;offset+=chunk.length)
+      await block(target,offset,chunk.subarray(0,Math.min(chunk.length,size-offset)));
+    await api('/api/uploads/'+target.id+'/complete','POST',{sha256:checksum});
+    const file=await open(join(state.settings.destination,target.name),'r');
+    const onDisk=createHash('sha256');
+    try {for await(const data of file.createReadStream({autoClose:false}))onDisk.update(data);} finally {await file.close();}
+    assert.equal(onDisk.digest('hex'),checksum);
+    assert.equal((await api('/api/uploads/'+target.id)).transfer.phase,'completed');
+    const done=(await api('/api/state')).transfers;
+    assert.equal(done.find(t=>t.id===download.id).phase,'completed');
+    evidence.large={bytesEachWay:size,sha256:true,interruptedTlsUploadResumed:true};
+  }
 }finally{
   try{await command('stop');}finally{server.stdin.end();lines.close();}
-  await mkdir('artifacts',{recursive:true});await writeFile('artifacts/batch-integration.json',JSON.stringify(evidence,null,2));
+  await mkdir('artifacts',{recursive:true});await writeFile(tlsDirectory?'artifacts/https-batch-integration.json':'artifacts/batch-integration.json',JSON.stringify(evidence,null,2));
   await rm(folder,{recursive:true,force:true}); // Only the mkdtemp-owned fixture directory.
 }
 console.log(JSON.stringify(evidence,null,2));

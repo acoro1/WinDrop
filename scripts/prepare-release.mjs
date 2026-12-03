@@ -5,6 +5,7 @@ if(!repository||!/^[-\w.]+\/[-\w.]+$/.test(repository))throw Error('Set GITHUB_R
 if(!pubkey||!Buffer.from(pubkey,'base64').toString().includes('untrusted comment: minisign public key:'))throw Error('A real Tauri minisign public key is required. No placeholder keys are accepted.');
 if(!process.env.TAURI_SIGNING_PRIVATE_KEY)throw Error('Configure TAURI_SIGNING_PRIVATE_KEY securely; never commit it.');
 if(process.env.WINDROP_UPDATE_CUSTODY_CONFIRMED!=='true')throw Error('Protected key custody and a recoverable encrypted backup must be established before activation.');
+if(process.env.WINDROP_PUBLIC_UPGRADE_VALIDATED!=='true')throw Error('Validate a signed installed A → B upgrade through anonymous public assets before enabling the release updater.');
 const endpoint=process.env.WINDROP_UPDATE_ENDPOINT;
 let url;try{url=new URL(endpoint);}catch{throw Error('Set the verified HTTPS update endpoint explicitly, including for prereleases and private repositories.');}
 if(url.protocol!=='https:'||url.username||url.password||url.hash||url.search)throw Error('Update endpoint must be HTTPS without credentials, query secrets or fragments.');

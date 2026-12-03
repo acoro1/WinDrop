@@ -37,7 +37,7 @@ no matches were found. This is not an exhaustive secret scan.
 
 ## Final installer
 
-- Path: **C:\Users\amcor\Desktop\Windrop\artifacts\WinDrop-Setup-x64.exe**.
+- Path relative to the repository: **artifacts/WinDrop-Setup-x64.exe**.
 - NSIS source output: src-tauri/target/release/bundle/nsis/WinDrop_1.0.0-rc.1_x64-setup.exe.
 - Windows x64, current-user install, **4,450,259 bytes**.
 - SHA-256:

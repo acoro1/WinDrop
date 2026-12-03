@@ -1,14 +1,21 @@
-param([string]$Installer='artifacts\WinDrop-Setup-x64.exe')
+param(
+    [string]$Installer='artifacts\WinDrop-Setup-x64.exe',
+    [string]$ExpectedAppSha256,
+    [string]$ExpectedDiagnosticSha256,
+    [switch]$IsolatedCandidate,
+    [switch]$ProductionLarge
+)
 $ErrorActionPreference='Stop'
 $workspace=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $target=[IO.Path]::GetFullPath((Join-Path $workspace ('artifacts\install-smoke-'+[Guid]::NewGuid().ToString('N'))))
 if(!$target.StartsWith($workspace+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Unsafe installation target'}
-$registry='Software\Microsoft\Windows\CurrentVersion\Uninstall\WinDrop'
+$product=if($IsolatedCandidate){'WinDrop Packaging Validation'}else{'WinDrop'}
+$registry="Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
 foreach($hive in @([Microsoft.Win32.Registry]::CurrentUser,[Microsoft.Win32.Registry]::LocalMachine)){
     $key=$hive.OpenSubKey($registry)
     if($key){$key.Dispose();throw 'Existing registered installation; use an isolated Windows account/VM'}
 }
-$shortcuts=@((Join-Path ([Environment]::GetFolderPath('Desktop')) 'WinDrop.lnk'),(Join-Path ([Environment]::GetFolderPath('Programs')) 'WinDrop.lnk'))
+$shortcuts=@((Join-Path ([Environment]::GetFolderPath('Desktop')) "$product.lnk"),(Join-Path ([Environment]::GetFolderPath('Programs')) "$product.lnk"))
 foreach($file in $shortcuts){if(Test-Path -LiteralPath $file){throw 'Existing shortcut; refusing to replace it'}}
 $data=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'org.windrop.desktop'
 $baseline=@{}
@@ -20,10 +27,14 @@ $sentinel=Join-Path $workspace ('artifacts\received-preservation-'+[Guid]::NewGu
 [IO.File]::WriteAllBytes($sentinel,[Text.Encoding]::UTF8.GetBytes('Installer smoke test-owned original'))
 $sentinelHash=(Get-FileHash -LiteralPath $sentinel).Hash
 $installerPath=(Resolve-Path -LiteralPath (Join-Path $workspace $Installer)).Path
+if((Get-Item -LiteralPath $installerPath).VersionInfo.ProductName -ne $product){throw 'Installer product does not match the test isolation mode'}
 $install=Start-Process -FilePath $installerPath -WindowStyle Hidden -ArgumentList @('/S',"/D=$target") -PassThru
 if(!$install.WaitForExit(60000) -or $install.ExitCode -ne 0){throw 'NSIS install failed or timed out'}
 $resources=@('windrop.exe','uninstall.exe','THIRD_PARTY_NOTICES.md','THIRD_PARTY_LICENSES.txt','DEPENDENCIES.json','LICENSE')
 foreach($name in $resources){if(!(Test-Path -LiteralPath (Join-Path $target $name))){throw "Missing installed resource: $name"}}
+$appPath=Join-Path $target 'windrop.exe'
+if($ExpectedAppSha256 -and (Get-FileHash -LiteralPath $appPath).Hash -ne $ExpectedAppSha256){throw 'Installed executable hash differs from the verified application'}
+if($ExpectedDiagnosticSha256 -and (Get-FileHash -LiteralPath (Join-Path $target 'windrop-diag.exe')).Hash -ne $ExpectedDiagnosticSha256){throw 'Installed diagnostic executable hash differs from the reviewed build'}
 $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($registry)
 if(!$key){throw 'Uninstall registration missing'}
 try{$version=$key.GetValue('DisplayVersion')}finally{$key.Dispose()}
@@ -36,7 +47,7 @@ try {
     $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $target 'test-webview-profile'
     $env:WINDROP_CDP_PORT='9226'
     $env:WINDROP_SMOKE_REPORT=Join-Path $workspace 'artifacts\installed-smoke.json'
-    $app=Start-Process -FilePath (Join-Path $target 'windrop.exe') -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $workspace 'artifacts\installed-app.stderr.log')
+    $app=Start-Process -FilePath $appPath -ArgumentList '--isolated-validation' -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $workspace 'artifacts\installed-app.stderr.log')
     $ready=$false
     $timer=[Diagnostics.Stopwatch]::StartNew()
     while($timer.Elapsed.TotalSeconds -lt 45){
@@ -61,8 +72,12 @@ try {
     if($app -and !$app.HasExited){[void]$app.CloseMainWindow();if(!$app.WaitForExit(10000)){throw 'Test-owned app did not close; inspect before uninstalling'}}
     foreach($name in $savedEnv.Keys){[Environment]::SetEnvironmentVariable($name,$savedEnv[$name],'Process')}
 }
-$uninstall=Start-Process -FilePath (Join-Path $target 'uninstall.exe') -WindowStyle Hidden -ArgumentList @('/S',"_?=$target") -PassThru
-if(!$uninstall.WaitForExit(60000) -or $uninstall.ExitCode -ne 0){throw 'NSIS uninstall failed or timed out'}
+try {
+    if($ProductionLarge){ & (Join-Path $PSScriptRoot 'validate-production.ps1') -Large -Executable $appPath }
+} finally {
+    $uninstall=Start-Process -FilePath (Join-Path $target 'uninstall.exe') -WindowStyle Hidden -ArgumentList @('/S',"_?=$target") -PassThru
+    if(!$uninstall.WaitForExit(60000) -or $uninstall.ExitCode -ne 0){throw 'NSIS uninstall failed or timed out'}
+}
 foreach($path in $baseline.Keys){if(!(Test-Path -LiteralPath $path) -or (Get-FileHash -LiteralPath $path).Hash -ne $baseline[$path]){throw 'Personal settings/history changed'}}
 if((Get-FileHash -LiteralPath $sentinel).Hash -ne $sentinelHash){throw 'Personal file changed'}
 if(Test-Path -LiteralPath (Join-Path $target 'windrop.exe')){throw 'Installed executable remains'}

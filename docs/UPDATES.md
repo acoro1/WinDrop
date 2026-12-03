@@ -29,9 +29,9 @@ from the bounded streaming used for transferred files.
 ## Current state and key custody
 
 Base configuration disables updater artifacts and supplies no endpoint/fake key.
-This is fail-closed preparation, not a verified updatable release. The verified
-repository is acoro1/WinDrop (private). No signing-key environment variables,
-managed distribution vault or verified recoverable backup were established.
+The app remains unconfigured. Public GitHub Releases in acoro1/WinDrop
+supports anonymous asset delivery. No production signing-key environment
+variables, managed distribution vault or verified recoverable backup were established.
 No production distribution private key was generated: this execution cannot guarantee the
 required protected custody and future recovery. No private keys were searched
 for or printed. Update activation remains BLOCKED pending that intervention.
@@ -44,8 +44,8 @@ preferences and Direct worked after the successful upgrade. No Windows trust
 roots were installed. This verifies the integration, not a production update
 feed. The shipped default executable contains no test CA or endpoint override.
 See [UPDATE-DISTRIBUTION.md](UPDATE-DISTRIBUTION.md) for reproduction, key recovery
-requirements and the prepared public-artifact/private-source strategy. Public
-artifact publication requires separate authorization and has not occurred.
+requirements and the plan for validating a signed A → B installation with
+public artifacts. Published evaluation packages lack production updater signatures.
 
 1. The maintainer generates a real key with npx tauri signer generate, using an
    output path OUTSIDE this repository/artifacts/installer. Protect its password
@@ -56,7 +56,8 @@ artifact publication requires separate authorization and has not occurred.
    to acoro1/WinDrop. Set WINDROP_UPDATE_ENDPOINT to a verified HTTPS manifest
    endpoint suitable for the intended release channel; never embed credentials.
    Set WINDROP_UPDATE_CUSTODY_CONFIRMED=true only after protection and encrypted
-   recovery have actually been established.
+   recovery have actually been established. Set WINDROP_PUBLIC_UPGRADE_VALIDATED
+   only after testing public signed A → B assets from an anonymous installation.
 4. Run node scripts/prepare-release.mjs. It refuses missing key configuration
    and writes public-only artifacts/tauri.release.json.
 5. Build with npm run build -- --ci --bundles nsis --config artifacts/tauri.release.json.
@@ -75,25 +76,20 @@ TLS-to-HTTP test reproduced plaintext fallback before the correction, failed
 as expected, then passed after the fix. This transport regression is **not** a
 signed package verification or a real application upgrade test.
 
-The private repository's release environment exists but its plan rejected
-required-reviewer protection (HTTP 422). No signing secrets were uploaded. The
-manual signing job remains disabled; it also checks for enforced reviewers
-before the step receiving key material. Do not treat an environment name as
-protection. See [SIGNING.md](SIGNING.md).
+The manual signing job remains disabled and checks for enforced reviewers
+before the step receiving key material. Configure reviewers and a protected
+branch policy in the public repository. See [SIGNING.md](SIGNING.md).
 
 GitHub releases/latest excludes prereleases. Test rc builds with an explicit
-test manifest endpoint before promoting a stable version. A private repository
-requires authenticated assets: never embed a GitHub PAT in installed clients.
-Use an appropriate public signed distribution endpoint or separately designed
-authentication. Do not change repository visibility to bypass this requirement.
+test manifest endpoint before promoting a stable version. Use anonymous HTTPS
+for the manifest and immutable versioned installer URLs.
 
 ## Validation still required
 
 Direct's active-transfer gate and rejection of new offers are regression-tested.
-The plugin compiles and its unconfigured state is visible. Still pending:
-signed N → N+1 install/reopen, current/newer/older server fixtures, unreachable
-GitHub, interrupted download, wrong signature, modified package, installed
-endpoint detection and preference retention. No real update was installed here.
+The plugin compiles and its unconfigured state is visible. The local disposable
+A → B test has been completed. Repeat on the public preview endpoint and verify
+offline and interrupted downloads before enabling production distribution.
 
 For isolated acceptance, use a disposable Windows account/VM with WebView2 and
 an HTTPS test endpoint. Build versions A and B with the same protected signing

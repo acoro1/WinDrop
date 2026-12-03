@@ -97,20 +97,12 @@ explícita es `Remove-NetFirewallRule -Name 'WinDrop.Direct.Dev.TCP.29876'`.
 Cambiar de IP, puerto, interfaz o ruta del ejecutable requiere revisar la regla.
 Ni la aplicación ni las pruebas ejecutan `-Apply` ni la retirada automáticamente.
 
-## HTTPS en Safari y alternativa sin certificados instalados
+## HTTPS en Safari
 
-No existe confianza automática en una CA generada por este PC. iOS exige instalar
-el certificado raíz y activar expresamente su confianza si se opta por CA propia.
-WinDrop no instala perfiles ni ofrece saltarse advertencias TLS. Véanse
-[Apple: confianza manual](https://support.apple.com/en-us/102390) y
-[HTTPS and Test Servers](https://developer.apple.com/library/archive/qa/qa1948/_index.html).
-
-La configuración acepta cadena de certificados PEM y clave PEM existentes. El
-certificado debe ser vigente, incluir el nombre/IP utilizado y ser de confianza
-para el navegador. Si se indica un nombre DNS local, el usuario debe tener su
-resolución configurada. Una CA pública requiere un dominio y emisión apropiados;
-WinDrop no proporciona dominios, certificados públicos ni un servicio externo.
-La clave privada permanece en el PC y nunca se sirve al navegador.
+rc.5 comprueba la cadena pública PEM, su vigencia, que cubra el nombre del QR
+y que la clave corresponda al certificado antes de arrancar HTTPS. Configura
+la resolución del nombre en ambos dispositivos y protege la clave en Windows.
+Consulta [HTTPS para Direct](TLS.md) para el aprovisionamiento y la prueba en Safari.
 
 La alternativa funcional sin instalar CA es **HTTP local explícito**. Los tokens
 temporales y las confirmaciones limitan el acceso, pero **no cifran ni autentican
@@ -293,7 +285,7 @@ Se creó y verificó en ActiveStore la regla **WinDrop.Direct.Dev.TCP.29876**,
 nombre visible **WinDrop Direct development TCP 29876 (Private LAN)**:
 
 - Activa, entrada Allow, exclusivamente TCP local 29876 y perfil Private.
-- Ejecutable `C:\Users\amcor\Desktop\WinDrop\src-tauri\target\debug\windrop.exe`.
+- Ejecutable de desarrollo `src-tauri/target/debug/windrop.exe`.
 - IP local `192.168.1.130`, interfaz Wi-Fi, remoto `192.168.1.0/24`.
 - Edge Traversal bloqueado y estado de la regla OK. Windows representa la
   subred como `192.168.1.0/255.255.255.0`, equivalente al CIDR autorizado.
