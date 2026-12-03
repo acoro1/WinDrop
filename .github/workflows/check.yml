@@ -16,6 +16,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
@@ -48,6 +50,7 @@ jobs:
       - run: node scripts/license-inventory.mjs
       - run: node scripts/prepublish-review.mjs
       - run: npm run build -- --ci --bundles nsis
+      - run: node scripts/prepublish-review.mjs --artifacts src-tauri/target/release/windrop.exe
       - name: Validate real production UI and transfer flows
         shell: pwsh
         run: |
@@ -60,14 +63,3 @@ jobs:
       - name: Hash test installer
         shell: pwsh
         run: Get-FileHash src-tauri/target/release/bundle/nsis/*.exe -Algorithm SHA256
-      - name: Keep redacted startup diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: startup-diagnostics
-          retention-days: 7
-          if-no-files-found: ignore
-          path: |
-            artifacts/production-validation-*/app.stderr.log
-            artifacts/production-validation-*/app.stdout.log
-            artifacts/installed-app.stderr.log

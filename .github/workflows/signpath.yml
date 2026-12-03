@@ -1,0 +1,306 @@
+name: WinDrop Authenticode candidate
+on:
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Submit the application and NSIS installer to SignPath
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: windrop-authenticode-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  WINDROP_NODE: '22.23.2'
+  WINDROP_RUST: '1.99.1'
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+      app-artifact: ${{ steps.unsigned-app.outputs.artifact-id }}
+    steps:
+      - name: Gate signed requests on the protected release origin
+        if: inputs.sign
+        shell: pwsh
+        env:
+          ENABLED: ${{ vars.WINDROP_SIGNPATH_ENABLED }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.ref }}
+          PROTECTED: ${{ github.ref_protected }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:ENABLED -cne 'true' -or $env:REPOSITORY -cne 'acoro1/WinDrop' -or $env:BRANCH -cne 'refs/heads/master' -or $env:PROTECTED -cne 'true') {
+            throw 'Signing requires approved activation on protected acoro1/WinDrop master'
+          }
+          $policy = gh api "repos/$env:REPOSITORY/environments/authenticode" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$policy.deployment_branch_policy.custom_branch_policies -or
+              !($policy.protection_rules | Where-Object { $_.type -eq 'required_reviewers' -and $_.prevent_self_review -eq $true -and $_.reviewers.Count -gt 0 })) {
+            throw 'Configure branch restrictions and independent approval in the authenticode environment'
+          }
+          $branches = gh api "repos/$env:REPOSITORY/environments/authenticode/deployment-branch-policies" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $branches.total_count -ne 1 -or
+              $branches.branch_policies[0].name -cne 'master' -or $branches.branch_policies[0].type -cne 'branch') {
+            throw 'Allow only master to deploy to the authenticode environment'
+          }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.WINDROP_NODE }}
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: ${{ env.WINDROP_RUST }}
+      - name: Record checked-out version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          if ($version -cnotmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$' -or
+              (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version -cne $version -or
+              (git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Unexpected source commit or version' }
+          "value=$version" >> $env:GITHUB_OUTPUT
+      - run: npm ci
+      - run: node scripts/prepublish-review.mjs --history
+      - run: node scripts/license-inventory.mjs
+      - run: node scripts/signpath-license-audit.mjs
+      - run: node scripts/build-direct.mjs --check
+      - run: npm run build -- --ci --no-bundle --no-sign -- --locked
+      - name: Check and record the unsigned executable
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          git diff --exit-code -- package-lock.json src-tauri/Cargo.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Build changed a dependency lockfile' }
+          $app = 'src-tauri/target/release/windrop.exe'
+          $diagnostic = 'src-tauri/target/release/windrop-diag.exe'
+          ./scripts/signpath-pe.ps1 -FilePath $app -Version $env:VERSION -RequireUnsigned
+          node scripts/prepublish-review.mjs --artifacts $app $diagnostic
+          if ($LASTEXITCODE -ne 0) { throw 'Executable did not pass the publication scan' }
+          New-Item -ItemType Directory -Force artifacts/signpath | Out-Null
+          @{
+            repository = $env:GITHUB_REPOSITORY
+            ref = $env:GITHUB_REF
+            commit = $env:GITHUB_SHA
+            run = $env:GITHUB_RUN_ID
+            attempt = $env:GITHUB_RUN_ATTEMPT
+            version = $env:VERSION
+            node = (node --version)
+            npm = (npm --version)
+            rust = (rustc --version)
+            npmLockSha256 = (Get-FileHash package-lock.json).Hash
+            cargoLockSha256 = (Get-FileHash src-tauri/Cargo.lock).Hash
+            unsignedApplicationSha256 = (Get-FileHash $app).Hash
+            unsignedDiagnosticSha256 = (Get-FileHash $diagnostic).Hash
+          } | ConvertTo-Json | Set-Content artifacts/signpath/BUILD-ORIGIN.json -Encoding utf8NoBOM
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: unsigned-app
+        with:
+          name: unsigned-app
+          path: src-tauri/target/release/windrop.exe
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-diagnostic-payload
+          path: src-tauri/target/release/windrop-diag.exe
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-origin
+          path: |
+            artifacts/signpath/BUILD-ORIGIN.json
+            artifacts/signpath/LICENSE-SCOPE.json
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-app:
+    needs: build
+    if: inputs.sign
+    runs-on: windows-2022
+    environment: authenticode
+    timeout-minutes: 60
+    outputs:
+      request: ${{ steps.request.outputs.signing-request-id }}
+    steps:
+      - uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        id: request
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: windrop-app
+          github-artifact-id: ${{ needs.build.outputs.app-artifact }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: '2700'
+          output-artifact-directory: artifacts/signpath/output
+          parameters: 'version: ${{ toJSON(needs.build.outputs.version) }}'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-app
+          path: artifacts/signpath/output/windrop.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  bundle:
+    needs: [build, sign-app]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+          ((!inputs.sign && needs.sign-app.result == 'skipped') ||
+           (inputs.sign && needs.sign-app.result == 'success')) }}
+    runs-on: windows-2022
+    timeout-minutes: 20
+    outputs:
+      nsis-artifact: ${{ steps.unsigned-nsis.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.WINDROP_NODE }}
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: ${{ env.WINDROP_RUST }}
+      - run: npm ci
+      - run: node scripts/license-inventory.mjs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.sign && 'signed-app' || 'unsigned-app' }}
+          path: artifacts/signpath/app
+      - name: Check the application publisher before embedding signed bytes
+        if: inputs.sign
+        shell: pwsh
+        env:
+          PUBLISHER: ${{ vars.WINDROP_CERTIFICATE_SUBJECT }}
+        run: ./scripts/verify-authenticode.ps1 -FilePath artifacts/signpath/app/windrop.exe -Publisher $env:PUBLISHER
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-diagnostic-payload
+          path: artifacts/signpath/payload
+      - name: Package the exact reviewed application
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: >-
+          ./scripts/signpath-package.ps1 -Application artifacts/signpath/app/windrop.exe
+          -Diagnostic artifacts/signpath/payload/windrop-diag.exe -Version $env:VERSION
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: unsigned-nsis
+        with:
+          name: unsigned-nsis
+          path: artifacts/signpath/nsis-input/WinDrop-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-nsis:
+    needs: [build, bundle]
+    if: inputs.sign
+    runs-on: windows-2022
+    environment: authenticode
+    timeout-minutes: 60
+    outputs:
+      request: ${{ steps.request.outputs.signing-request-id }}
+    steps:
+      - uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        id: request
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: windrop-nsis
+          github-artifact-id: ${{ needs.bundle.outputs.nsis-artifact }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: '2700'
+          output-artifact-directory: artifacts/signpath/output
+          parameters: 'version: ${{ toJSON(needs.build.outputs.version) }}'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-nsis
+          path: artifacts/signpath/output/WinDrop-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    needs: [build, sign-app, bundle, sign-nsis]
+    if: >-
+      ${{ !cancelled() && needs.bundle.result == 'success' &&
+          ((!inputs.sign && needs.sign-nsis.result == 'skipped') ||
+           (inputs.sign && needs.sign-nsis.result == 'success')) }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.WINDROP_NODE }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: build-origin
+          path: artifacts/signpath/candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.sign && 'signed-app' || 'unsigned-app' }}
+          path: artifacts/signpath/candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.sign && 'signed-nsis' || 'unsigned-nsis' }}
+          path: artifacts/signpath/candidate
+      - name: Verify the Windows package and installed executable
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          PUBLISHER: ${{ vars.WINDROP_CERTIFICATE_SUBJECT }}
+          SIGN: ${{ inputs.sign }}
+          APP_REQUEST: ${{ needs.sign-app.outputs.request }}
+          NSIS_REQUEST: ${{ needs.sign-nsis.outputs.request }}
+        run: |
+          $candidate = 'artifacts/signpath/candidate'
+          $app = "$candidate/windrop.exe"
+          $setup = "$candidate/WinDrop-Setup-x64.exe"
+          $signed = $env:SIGN -eq 'true'
+          ./scripts/signpath-pe.ps1 -FilePath @($app,$setup) -Version $env:VERSION -RequireUnsigned:(!$signed)
+          if ($signed) {
+            if (!$env:APP_REQUEST -or !$env:NSIS_REQUEST) { throw 'Missing authenticated signing request IDs' }
+            ./scripts/verify-authenticode.ps1 -FilePath @($app,$setup) -Publisher $env:PUBLISHER -VerifyTamper
+          }
+          node scripts/prepublish-review.mjs --artifacts $app $setup
+          if ($LASTEXITCODE -ne 0) { throw 'Private build data found in the candidate' }
+          $appHash = (Get-FileHash $app).Hash
+          $origin = Get-Content -Raw "$candidate/BUILD-ORIGIN.json" | ConvertFrom-Json
+          if ($origin.commit -cne $env:GITHUB_SHA -or $origin.run -cne $env:GITHUB_RUN_ID -or
+              (!$signed -and $origin.unsignedApplicationSha256 -cne $appHash)) {
+            throw 'The verification input does not match the recorded build'
+          }
+          $diagnosticHash = $origin.unsignedDiagnosticSha256
+          if ($diagnosticHash -notmatch '^[A-F0-9]{64}$') { throw 'Missing reviewed diagnostic SHA-256' }
+          ./scripts/installer-smoke.ps1 -Installer $setup -ExpectedAppSha256 $appHash -ExpectedDiagnosticSha256 $diagnosticHash
+          $setupHash = (Get-FileHash $setup).Hash
+          @("$($appHash.ToLowerInvariant())  windrop.exe", "$($setupHash.ToLowerInvariant())  WinDrop-Setup-x64.exe") |
+            Set-Content "$candidate/SHA256SUMS.txt" -Encoding ascii
+          @{
+            version = $env:VERSION
+            authenticodeVerified = $signed
+            applicationRequest = $env:APP_REQUEST
+            installerRequest = $env:NSIS_REQUEST
+            installedApplicationSha256 = $appHash
+            installedUnsignedDiagnosticSha256 = $diagnosticHash
+            installerSha256 = $setupHash
+          } | ConvertTo-Json | Set-Content "$candidate/VERIFICATION.json" -Encoding utf8NoBOM
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ inputs.sign && 'verified-authenticode-candidate' || 'unsigned-signpath-rehearsal' }}
+          path: artifacts/signpath/candidate
+          if-no-files-found: error
+          retention-days: 14

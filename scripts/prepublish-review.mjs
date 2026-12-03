@@ -2,6 +2,8 @@
 import {spawnSync} from 'node:child_process';
 import {readFile,stat} from 'node:fs/promises';
 import {realpathSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {basename} from 'node:path';
 const r=spawnSync('git',['-c',`safe.directory=${realpathSync.native(process.cwd()).replaceAll('\\','/')}`,'ls-files','--cached','--others','--exclude-standard','-z'],{encoding:'utf8',windowsHide:true});
 if(r.status!==0)throw Error(r.stderr);
 const patterns=[/-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----/,/\bgh[pousr]_[A-Za-z0-9]{30,}\b/,/\bgithub_pat_[A-Za-z0-9_]{40,}\b/,/\bAKIA[A-Z0-9]{16}\b/];
@@ -19,4 +21,24 @@ if(process.argv.includes('--history')){
   for(const id of ids){const end=data.indexOf(10,offset);const size=Number(data.subarray(offset,end).toString().split(' ')[2]);const blob=data.subarray(end+1,end+1+size);offset=end+size+2;if(!blob.includes(0)&&patterns.some(pattern=>pattern.test(blob.toString('utf8'))))secrets.push({id,path:names.get(id)});}
   console.log(JSON.stringify({historyBlobsScanned:ids.length,historySecretMatches:secrets,historyFilesOver5MiB:oversized},null,2));
   if(secrets.length||oversized.length)process.exitCode=1;
+}
+const artifactIndex=process.argv.indexOf('--artifacts');
+if(artifactIndex!==-1){
+  const paths=process.argv.slice(artifactIndex+1);
+  if(!paths.length)throw Error('Provide at least one artifact to inspect');
+  const prefixes=[homedir(),realpathSync.native(process.cwd())]
+    .flatMap(path=>[path,path.replaceAll('\\','/')]).map(path=>path.toLowerCase());
+  for(const path of paths){
+    const bytes=await readFile(path);
+    const strings=[bytes.toString('utf8'),bytes.toString('utf16le'),bytes.subarray(1).toString('utf16le')];
+    if(strings.some(value=>{
+      const lower=value.toLowerCase();
+      return prefixes.some(prefix=>lower.includes(prefix))||patterns.some(pattern=>pattern.test(value));
+    })){
+      console.error(`Private build data detected in ${basename(path)}`);
+      process.exitCode=1;
+    }else{
+      console.log(`No known private build paths or credential patterns in ${basename(path)}`);
+    }
+  }
 }

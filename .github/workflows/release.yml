@@ -13,6 +13,9 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
@@ -29,6 +32,8 @@ jobs:
       - run: node scripts/build-direct.mjs --check
       - run: npm run web:build
       - run: npm run test:ui
+      - run: powershell -NoProfile -File scripts/test-firewall-policy.ps1
+      - run: node scripts/prepublish-review.mjs --history
       - run: npm audit --audit-level=high
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
@@ -41,15 +46,18 @@ jobs:
       - run: node scripts/license-inventory.mjs
   draft:
     # Remains disabled until actual custody, recovery and environment protection exist.
-    if: vars.WINDROP_RELEASE_SIGNING_ENABLED == 'true'
+    if: vars.WINDROP_RELEASE_SIGNING_ENABLED == 'true' && github.repository == 'acoro1/WinDrop' && github.ref == 'refs/heads/master' && github.ref_protected
     needs: validate
     timeout-minutes: 45
     runs-on: windows-2022
     environment: release
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
@@ -69,6 +77,7 @@ jobs:
           WINDROP_UPDATE_PUBLIC_KEY: ${{ vars.WINDROP_UPDATE_PUBLIC_KEY }}
           WINDROP_UPDATE_ENDPOINT: ${{ vars.WINDROP_UPDATE_ENDPOINT }}
           WINDROP_UPDATE_CUSTODY_CONFIRMED: ${{ vars.WINDROP_UPDATE_CUSTODY_CONFIRMED }}
+          WINDROP_PUBLIC_UPGRADE_VALIDATED: ${{ vars.WINDROP_PUBLIC_UPGRADE_VALIDATED }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       - name: Configure optional provisioned Authenticode provider
         shell: pwsh
@@ -92,6 +101,7 @@ jobs:
           releaseDraft: true
           prerelease: true
           includeUpdaterJson: true
+          tauriScript: node scripts/tauri-release.mjs
           args: --ci --bundles nsis --config artifacts/tauri.release.json
       - name: Verify optional Authenticode and generate hashes
         shell: pwsh
@@ -101,11 +111,10 @@ jobs:
           WINDROP_CERTIFICATE_SUBJECT: ${{ vars.WINDROP_CERTIFICATE_SUBJECT }}
         run: |
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          node scripts/prepublish-review.mjs --artifacts src-tauri/target/release/windrop.exe $installer.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Private build data found in release artifacts' }
           if ($env:WINDROP_SIGN_COMMAND) {
-            foreach ($file in @('src-tauri/target/release/windrop.exe', $installer.FullName)) {
-              $signature = Get-AuthenticodeSignature -LiteralPath $file
-              if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or !$env:WINDROP_CERTIFICATE_SUBJECT -or $signature.SignerCertificate.Subject -cne $env:WINDROP_CERTIFICATE_SUBJECT) { throw 'Invalid Authenticode signature, timestamp or publisher' }
-            }
+            ./scripts/verify-authenticode.ps1 -FilePath @('src-tauri/target/release/windrop.exe', $installer.FullName) -Publisher $env:WINDROP_CERTIFICATE_SUBJECT -VerifyTamper
           }
           $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLower()
           "$hash  $($installer.Name)" | Set-Content artifacts/SHA256SUMS.txt -Encoding utf8NoBOM

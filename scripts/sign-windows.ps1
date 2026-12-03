@@ -17,8 +17,5 @@ if(!$tool -or !(Test-Path -LiteralPath $tool)){throw 'Windows SDK SignTool is re
 $target=(Resolve-Path -LiteralPath $FilePath).Path
 & $tool sign /sha1 $thumbprint /s My /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 $target
 if($LASTEXITCODE -ne 0){throw 'Authenticode signing or RFC3161 timestamp failed'}
-& $tool verify /pa /all /v $target
-if($LASTEXITCODE -ne 0){throw 'SignTool verification failed'}
-$signature=Get-AuthenticodeSignature -LiteralPath $target
-if($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or $signature.SignerCertificate.Subject -cne $publisher){throw 'Signature, timestamp or publisher verification failed'}
+& (Join-Path $PSScriptRoot 'verify-authenticode.ps1') -FilePath $target -Publisher $publisher
 Write-Output 'Authenticode signature, timestamp and authorized publisher verified.'

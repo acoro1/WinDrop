@@ -1,7 +1,8 @@
-param([switch]$Large)
+param([switch]$Large,[switch]$BatchesOnly,[string]$Executable)
 $ErrorActionPreference='Stop'
 $workspace=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$executable=Join-Path $workspace 'src-tauri\target\release\windrop.exe'
+if(!$Executable){$Executable=Join-Path $workspace 'src-tauri\target\release\windrop.exe'}
+$executable=(Resolve-Path -LiteralPath $Executable).Path
 if(Get-Process windrop -ErrorAction SilentlyContinue){throw 'A WinDrop process is already running; leave it untouched'}
 $edge=Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
 if(!(Test-Path -LiteralPath $edge)){throw 'Edge is required for the real browser suite'}
@@ -30,6 +31,12 @@ try {
         }
         if(!$ready){Get-Content (Join-Path $session 'app.stderr.log') -ErrorAction SilentlyContinue;throw "CDP test endpoint $port did not start within 45 seconds"}
     }
+    if($BatchesOnly){
+        node scripts/browser-batch-integration.mjs
+        if($LASTEXITCODE -ne 0){throw 'Real browser batch suite failed'}
+        @{passed=$true;session=$session;executable=$executable;executableSha256=(Get-FileHash -LiteralPath $executable).Hash;physicalSafariTested=$false} | ConvertTo-Json | Set-Content artifacts/installed-batch-validation.json -Encoding utf8
+        return
+    }
     node scripts/release-smoke.mjs
     if($LASTEXITCODE -ne 0){throw 'Release smoke failed'}
     node scripts/ui-integration.mjs
@@ -53,7 +60,7 @@ try {
     node scripts/capture-screenshots.mjs
     if($LASTEXITCODE -ne 0){throw 'Real screenshot capture failed'}
     $app.Refresh()
-    @{passed=$true;session=$session;largeRequested=[bool]$Large;physicalSafariTested=$false;peakRustWorkingSetBytes=$app.PeakWorkingSet64;installerSha256=if(Test-Path artifacts/WinDrop-Setup-x64.exe){(Get-FileHash artifacts/WinDrop-Setup-x64.exe).Hash}else{$null}} | ConvertTo-Json | Set-Content artifacts/production-validation.json -Encoding utf8
+    @{passed=$true;session=$session;executable=$executable;executableSha256=(Get-FileHash -LiteralPath $executable).Hash;largeRequested=[bool]$Large;physicalSafariTested=$false;peakRustWorkingSetBytes=$app.PeakWorkingSet64} | ConvertTo-Json | Set-Content artifacts/production-validation.json -Encoding utf8
     Write-Output 'Production WebView2, UI, QR, real transfers and browser batches passed.'
 } finally {
     if($app -and !$app.HasExited){[void]$app.CloseMainWindow();if(!$app.WaitForExit(10000)){Write-Warning 'Owned test WinDrop remains running; inspect before rerun'}}
